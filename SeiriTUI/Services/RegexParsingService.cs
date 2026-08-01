@@ -15,7 +15,7 @@ public partial class RegexParsingService
 
     // 匹配 E01, EP01, [01], - 01 等，支持 第X集/话/話, 也支持 OVA01 等 (排除压制组等干扰)
     // 支持版本后缀如 08v2, 13v3 等
-    [GeneratedRegex(@"(?i)(?:e|ep|episode|ova|oad|sp|special)[\s\._\-]*(\d+)|第\s*(\d+)\s*(?:话|話|集)|(?<=\s|^|\[|-)0*(\d{1,4})(?:v\d+)?(?=\s|$|\]|-)", RegexOptions.Compiled)]
+    [GeneratedRegex(@"(?i)(?:e|ep|episode|ova|oad|sp|special)[\s\._\-]*(\d+)|第\s*(\d+)\s*(?:话|話|集)|(?<=\s|^|\[|-)0*(\d{1,4})(?:v\d+)?(?=\s|$|\]|-)", RegexOptions.Compiled | RegexOptions.RightToLeft)]
     private static partial Regex EpisodeRegex();
 
     // 匹配多集范围：E01-E03, EP01-EP03, S01E01-E03, 第1-3集/话/話

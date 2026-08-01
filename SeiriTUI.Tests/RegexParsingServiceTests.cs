@@ -188,6 +188,7 @@ public class RegexParsingServiceTests
     [InlineData("Show - 08v2 [1080p].mkv", 8)]
     [InlineData("Anime S02E01.mkv", 1)]
     [InlineData("Show EP05 [720p].mkv", 5)]
+    [InlineData("[VCB-Studio] Getsuyoubi no Tawawa 2 [13][Ma10p_1080p][x265_flac].mkv", 13)]
     public void Parse_ShouldExtractEpisode_FromVariousFormats(string fileName, int expectedEp)
     {
         var item = new MediaFileItem { OriginalFileName = fileName };
