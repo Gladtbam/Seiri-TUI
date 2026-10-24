@@ -1,16 +1,40 @@
 using SeiriTUI.Models;
 using SeiriTUI.ViewModels;
-using Terminal.Gui;
+using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
+using System.Text;
+using Terminal.Gui.Configuration;
+using Terminal.Gui.Drawing;
+using Terminal.Gui.Input;
+using Terminal.Gui.ViewBase;
+using Terminal.Gui.Views;
 
 namespace SeiriTUI.Views;
 
 public class MainWindow : Window
 {
+    static MainWindow()
+    {
+        // Button 在构造时缓存字形，需先设置控制台字体普遍支持的 ASCII 标记。
+        GlyphSettings.Current = GlyphSettings.Current with
+        {
+            LeftBracket = new Rune('['),
+            RightBracket = new Rune(']'),
+            LeftDefaultIndicator = new Rune('<'),
+            RightDefaultIndicator = new Rune('>'),
+            CheckStateChecked = new Rune('x'),
+            CheckStateUnChecked = new Rune('-'),
+            CheckStateNone = new Rune('?')
+        };
+    }
+
     public readonly MainViewModel ViewModel;
 
-    private SyncListView _leftListView;
-    private SyncListView _rightListView;
+    private ListView _leftListView;
+    private ListView _rightListView;
     private bool _isSyncing; // 滚动同步护卫标志，防止循环触发
+    private bool _isUpdatingDetails;
+    private bool _isRefreshing;
 
     // Detail fields - required
     private TextField _detailSeasonField;
@@ -37,7 +61,6 @@ public class MainWindow : Window
 
     // Status area
     private Label _statusMsgLabel;
-    private Label _statusPathLabel;
 
     private readonly List<string> _resolutions = new() { "(无)", "2160p", "1080p", "720p", "480p" };
     private readonly List<string> _qualities = new() { "(无)", "WEBDL", "WEBRip", "BD", "BDRip", "HDTV", "DVD" };
@@ -46,19 +69,22 @@ public class MainWindow : Window
     private readonly List<string> _audioCodecs = new() { "(无)", "AAC", "FLAC", "AC-3", "E-AC-3", "TrueHD", "DTS", "OPUS", "MP3" };
     private readonly List<string> _audioChannels = new() { "(无)", "2.0", "2.1", "5.1", "7.1" };
 
-    public MainWindow() : base("SeiriTUI · Modern Edition")
+    public MainWindow()
     {
+        Title = "SeiriTUI · Modern Edition";
+        ShadowStyle = null;
         var fileOpsService = new Services.FileOperationService();
         ViewModel = new MainViewModel(fileOpsService);
 
         // 自定义现代化暗黑主题色 (类 VSCode/JetBrains 纯黑背景)
-        ColorScheme = new ColorScheme()
+        SetScheme(new Scheme()
         {
-            Normal = Application.Driver.MakeAttribute(Color.White, Color.Black),
-            Focus = Application.Driver.MakeAttribute(Color.White, Color.DarkGray),
-            HotNormal = Application.Driver.MakeAttribute(Color.BrightCyan, Color.Black),
-            HotFocus = Application.Driver.MakeAttribute(Color.BrightCyan, Color.DarkGray)
-        };
+            Normal = new Terminal.Gui.Drawing.Attribute(Color.White, Color.Black),
+            Focus = new Terminal.Gui.Drawing.Attribute(Color.White, Color.DarkGray),
+            Editable = new Terminal.Gui.Drawing.Attribute(Color.White, Color.DarkGray),
+            HotNormal = new Terminal.Gui.Drawing.Attribute(Color.BrightCyan, Color.Black),
+            HotFocus = new Terminal.Gui.Drawing.Attribute(Color.BrightCyan, Color.DarkGray)
+        });
 
         BuildUi();
 
@@ -70,15 +96,16 @@ public class MainWindow : Window
             if (parts.Length > 2) ver = $"{parts[0]}.{parts[1]}.{parts[2]}";
         }
 
-        var btnAbout = new Button("关于")
+        var btnAbout = new Button
         {
+            Text = "关于",
+            ShadowStyle = null,
             X = Pos.AnchorEnd(10),
-            Y = 0,
-            // Button 本身自带主题，也可以单独赋色：
-            ColorScheme = new ColorScheme() { Normal = Application.Driver.MakeAttribute(Color.Gray, Color.Black) }
+            Y = 0
         };
+        btnAbout.SetScheme(new Scheme() { Normal = new Terminal.Gui.Drawing.Attribute(Color.Gray, Color.Black) });
 
-        btnAbout.Clicked += () =>
+        btnAbout.Accepted += (_, _) =>
         {
             string aboutText =
 $@"Seiri-TUI · 现代化终端刮削辅助工具
@@ -88,29 +115,28 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
 开发者: Gladtbam
 开源仓库: https://github.com/Gladtbam/Seiri-TUI";
 
-            MessageBox.Query("关于 (About)", aboutText, "确定");
+            MessageBox.Query(App!, "关于 (About)", aboutText, "确定");
         };
 
         Add(btnAbout);
         UpdateFrameTitles();
     }
 
-    /// <summary>
-    /// 支持滚动同步的 ListView 子类，通过 TopItemChanged 事件通知外部当前滚动位置变化。
-    /// </summary>
-    private class SyncListView : ListView
+    // 所有勾选命令都经 IListDataSource.SetMark，直接绑定显示项，避免筛选后索引错位。
+    private sealed class MediaListSource : ListWrapper<string>, IListDataSource
     {
-        private int _lastTopItem = -1;
-        public event Action<int>? TopItemChanged;
+        private readonly IReadOnlyList<MediaFileItem> _items;
 
-        public override void Redraw(Rect bounds)
+        public MediaListSource(ObservableCollection<string> source, IReadOnlyList<MediaFileItem> items) : base(source)
         {
-            base.Redraw(bounds);
-            if (TopItem != _lastTopItem)
-            {
-                _lastTopItem = TopItem;
-                TopItemChanged?.Invoke(TopItem);
-            }
+            _items = items;
+        }
+
+        void IListDataSource.SetMark(int index, bool value)
+        {
+            base.SetMark(index, value);
+            if (index >= 0 && index < _items.Count)
+                _items[index].IsSelected = value;
         }
     }
 
@@ -119,9 +145,9 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
         public Action? CycleNext { get; set; }
         public Action? CyclePrev { get; set; }
 
-        public CycleButton(string text) : base(text) { }
+        public CycleButton(string text) { Text = text; ShadowStyle = null; }
 
-        public override bool MouseEvent(MouseEvent me)
+        protected override bool OnMouseEvent(Mouse me)
         {
             if (me.Flags.HasFlag(MouseFlags.WheeledDown))
             {
@@ -133,7 +159,7 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
                 CyclePrev?.Invoke();
                 return true;
             }
-            return base.MouseEvent(me);
+            return base.OnMouseEvent(me);
         }
     }
 
@@ -162,61 +188,68 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
             onValueChanged(options[idx] == "(无)" ? "" : options[idx]);
         };
 
-        btn.Clicked += btn.CycleNext;
+        btn.Accepted += (_, _) => btn.CycleNext?.Invoke();
         
         return btn;
     }
 
+    [MemberNotNull(nameof(_leftListView), nameof(_rightListView), nameof(_detailSeasonField),
+        nameof(_detailEpisodeField), nameof(_detailLanguageField), nameof(_detailResolutionBtn),
+        nameof(_detailQualityBtn), nameof(_detailVideoCodecBtn), nameof(_detailBitDepthBtn),
+        nameof(_detailAudioCodecBtn), nameof(_detailAudioChannelBtn), nameof(_detailReleaseGroupField),
+        nameof(_detailOriginalNameLabel), nameof(_detailTargetNameLabel), nameof(_detailMatchedVideoLabel),
+        nameof(_leftFrame), nameof(_rightFrame), nameof(_statusMsgLabel))]
     private void BuildUi()
     {
         Action? updateVisibility = null;
 
         // ======================= 顶部全局控制区 =======================
-        var topFrame = new FrameView("Global Console")
+        var topFrame = new FrameView
         {
+            Title = "全局设置",
             X = 0,
             Y = 0,
             Width = Dim.Fill(),
             Height = 10,
-            Border = new Border() { BorderStyle = BorderStyle.Rounded }
+            BorderStyle = LineStyle.Rounded
         };
 
-        var lblShowName = new Label("名称 (Show):") { X = 1, Y = 0 };
-        var txtShowName = new TextField(ViewModel.GlobalShowName) { X = 16, Y = 0, Width = 28 };
-        txtShowName.TextChanged += (e) =>
+        var lblShowName = new Label { Text = "名称 (Show):", X = 1, Y = 0 };
+        var txtShowName = new TextField { Text = ViewModel.GlobalShowName, X = 16, Y = 0, Width = 28 };
+        txtShowName.TextChanged += (_, _) =>
         {
             ViewModel.GlobalShowName = txtShowName.Text.ToString() ?? "";
             RefreshLists();
         };
 
-        var lblSeason = new Label("季:") { X = 47, Y = 0 };
-        var txtSeason = new TextField(ViewModel.GlobalSeason.ToString()) { X = 56, Y = 0, Width = 5 };
-        txtSeason.TextChanged += (e) =>
+        var lblSeason = new Label { Text = "季:", X = 47, Y = 0 };
+        var txtSeason = new TextField { Text = ViewModel.GlobalSeason.ToString(), X = 56, Y = 0, Width = 5 };
+        txtSeason.TextChanged += (_, _) =>
         {
             if (int.TryParse(txtSeason.Text.ToString(), out int s)) ViewModel.GlobalSeason = s;
             RefreshLists();
         };
 
-        var lblStartEp = new Label("起始集数:") { X = 65, Y = 0 };
-        var txtStartEp = new TextField("") { X = 76, Y = 0, Width = 5 };
-        txtStartEp.TextChanged += (e) =>
+        var lblStartEp = new Label { Text = "起始集数:", X = 65, Y = 0 };
+        var txtStartEp = new TextField { Text = "", X = 76, Y = 0, Width = 5 };
+        txtStartEp.TextChanged += (_, _) =>
         {
             if (int.TryParse(txtStartEp.Text.ToString(), out int ep)) ViewModel.StartEpisode = ep; else ViewModel.StartEpisode = null;
             RefreshLists();
         };
 
         // ========= 新增的全局分辨率与质量 =========
-        var lblGlobalRes = new Label("全局分辨率:") { X = 1, Y = 1 };
+        var lblGlobalRes = new Label { Text = "全局分辨率:", X = 1, Y = 1 };
         var btnGlobalRes = CreateCycleButton(_resolutions, ViewModel.GlobalResolution, val => { ViewModel.GlobalResolution = val; RefreshLists(); });
         btnGlobalRes.X = Pos.Right(lblGlobalRes) + 1; btnGlobalRes.Y = 1;
 
-        var lblGlobalQa = new Label("全局质量:") { X = Pos.Right(btnGlobalRes) + 2, Y = 1 };
+        var lblGlobalQa = new Label { Text = "全局质量:", X = Pos.Right(btnGlobalRes) + 2, Y = 1 };
         var btnGlobalQa = CreateCycleButton(_qualities, ViewModel.GlobalQuality, val => { ViewModel.GlobalQuality = val; RefreshLists(); });
         btnGlobalQa.X = Pos.Right(lblGlobalQa) + 1; btnGlobalQa.Y = 1;
 
-        var lblGlobalLang = new Label("默认字幕语言:") { X = Pos.Right(btnGlobalQa) + 2, Y = 1 };
-        var txtGlobalLang = new TextField(ViewModel.DefaultSubtitleLanguage) { X = Pos.Right(lblGlobalLang) + 1, Y = 1, Width = 8 };
-        txtGlobalLang.TextChanged += (e) =>
+        var lblGlobalLang = new Label { Text = "默认字幕语言:", X = Pos.Right(btnGlobalQa) + 2, Y = 1 };
+        var txtGlobalLang = new TextField { Text = ViewModel.DefaultSubtitleLanguage, X = Pos.Right(lblGlobalLang) + 1, Y = 1, Width = 8 };
+        txtGlobalLang.TextChanged += (_, _) =>
         {
             ViewModel.DefaultSubtitleLanguage = txtGlobalLang.Text.ToString() ?? "";
             RefreshLists();
@@ -224,15 +257,15 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
         // ===========================================
 
         // ========= 新增的全局补充参数 (Y=2) =========
-        var lblGlobalVC = new Label("视频编码:") { X = 1, Y = 2 };
+        var lblGlobalVC = new Label { Text = "视频编码:", X = 1, Y = 2 };
         var btnGlobalVC = CreateCycleButton(_videoCodecs, ViewModel.GlobalVideoCodec, val => { ViewModel.GlobalVideoCodec = val; RefreshLists(); });
         btnGlobalVC.X = Pos.Right(lblGlobalVC) + 1; btnGlobalVC.Y = 2;
 
-        var lblGlobalBD = new Label("色深:") { X = Pos.Right(btnGlobalVC) + 2, Y = 2 };
+        var lblGlobalBD = new Label { Text = "色深:", X = Pos.Right(btnGlobalVC) + 2, Y = 2 };
         var btnGlobalBD = CreateCycleButton(_bitDepths, ViewModel.GlobalBitDepth, val => { ViewModel.GlobalBitDepth = val; RefreshLists(); });
         btnGlobalBD.X = Pos.Right(lblGlobalBD) + 1; btnGlobalBD.Y = 2;
 
-        var lblGlobalAC = new Label("音频编码:") { X = Pos.Right(btnGlobalBD) + 2, Y = 2 };
+        var lblGlobalAC = new Label { Text = "音频编码:", X = Pos.Right(btnGlobalBD) + 2, Y = 2 };
         
         // 我们需要先声明 btnGlobalACh，以便在 AC 发生变化时能更新它
         Button btnGlobalACh = null!;
@@ -249,50 +282,51 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
         });
         btnGlobalAC.X = Pos.Right(lblGlobalAC) + 1; btnGlobalAC.Y = 2;
 
-        var lblGlobalACh = new Label("声道:") { X = Pos.Right(btnGlobalAC) + 2, Y = 2 };
+        var lblGlobalACh = new Label { Text = "声道:", X = Pos.Right(btnGlobalAC) + 2, Y = 2 };
         btnGlobalACh = CreateCycleButton(_audioChannels, ViewModel.GlobalAudioChannel, val => { ViewModel.GlobalAudioChannel = val; RefreshLists(); });
         btnGlobalACh.X = Pos.Right(lblGlobalACh) + 1; btnGlobalACh.Y = 2;
 
-        var lblGlobalRG = new Label("全局发布组:") { X = Pos.Right(btnGlobalACh) + 2, Y = 2 };
-        var txtGlobalRG = new TextField(ViewModel.GlobalReleaseGroup) { X = Pos.Right(lblGlobalRG) + 1, Y = 2, Width = 15 };
-        txtGlobalRG.TextChanged += (e) => { ViewModel.GlobalReleaseGroup = txtGlobalRG.Text.ToString() ?? ""; RefreshLists(); };
+        var lblGlobalRG = new Label { Text = "全局发布组:", X = Pos.Right(btnGlobalACh) + 2, Y = 2 };
+        var txtGlobalRG = new TextField { Text = ViewModel.GlobalReleaseGroup, X = Pos.Right(lblGlobalRG) + 1, Y = 2, Width = 15 };
+        txtGlobalRG.TextChanged += (_, _) => { ViewModel.GlobalReleaseGroup = txtGlobalRG.Text.ToString() ?? ""; RefreshLists(); };
         // ===========================================
 
-        var lblSourcePath = new Label("扫描源目录:") { X = 1, Y = 4 };
-        var txtSourcePath = new TextField(Directory.GetCurrentDirectory()) { X = 16, Y = 4, Width = 45 };
+        var lblSourcePath = new Label { Text = "扫描源目录:", X = 1, Y = 4 };
+        var txtSourcePath = new TextField { Text = Directory.GetCurrentDirectory(), X = 16, Y = 4, Width = 45 };
         SetupPathAutocomplete(txtSourcePath);
 
-        var lblTargetPath = new Label("输出根路径:") { X = 1, Y = 5 };
-        var txtTargetPath = new TextField(Directory.GetCurrentDirectory()) { X = 16, Y = 5, Width = 45 };
+        var lblTargetPath = new Label { Text = "输出根路径:", X = 1, Y = 5 };
+        var txtTargetPath = new TextField { Text = Directory.GetCurrentDirectory(), X = 16, Y = 5, Width = 45 };
         SetupPathAutocomplete(txtTargetPath);
 
-        var btnScan = new Button("执行扫描") { X = 65, Y = 4 };
-        btnScan.Clicked += () =>
+        var btnScan = new Button { ShadowStyle = null, Text = "执行扫描", X = 65, Y = 4 };
+        btnScan.Accepted += (_, _) =>
         {
             string sourcePath = txtSourcePath.Text.ToString() ?? "";
             ViewModel.LoadMediaFilesFromDirectory(sourcePath);
             ViewModel.TargetRootPath = sourcePath; // 自动将目标目录设为源目录
             txtTargetPath.Text = sourcePath;       // 同步更新 UI 输入框
+            txtTargetPath.InsertionPoint = 0;
             RefreshLists();
         };
 
-        txtTargetPath.TextChanged += (e) =>
+        txtTargetPath.TextChanged += (_, _) =>
         {
             ViewModel.TargetRootPath = txtTargetPath.Text.ToString() ?? "";
             RefreshLists();
         };
 
-        var cbAutoSeason = new CheckBox("自动创建 Season 文件夹", ViewModel.AutoCreateSeasonFolder) { X = 65, Y = 5 };
-        cbAutoSeason.Toggled += (prev) =>
+        var cbAutoSeason = new CheckBox { Text = "自动创建 Season 文件夹", Value = ViewModel.AutoCreateSeasonFolder ? CheckState.Checked : CheckState.UnChecked, X = 65, Y = 5 };
+        cbAutoSeason.ValueChanged += (_, _) =>
         {
-            ViewModel.AutoCreateSeasonFolder = cbAutoSeason.Checked;
+            ViewModel.AutoCreateSeasonFolder = (cbAutoSeason.Value == CheckState.Checked);
             RefreshLists();
         };
 
-        var cbSelectionMode = new CheckBox("启用部分勾选模式", ViewModel.SelectionModeEnabled) { X = 95, Y = 5 };
+        var cbSelectionMode = new CheckBox { Text = "启用部分勾选模式", Value = ViewModel.SelectionModeEnabled ? CheckState.Checked : CheckState.UnChecked, X = 95, Y = 5 };
 
         // 工作模式切换
-        var lblWorkMode = new Label("工作模式:") { X = 95, Y = 4 };
+        var lblWorkMode = new Label { Text = "工作模式:", X = 95, Y = 4 };
         var btnWorkMode = CreateCycleButton(new List<string> { "常规", "电影", "字幕" }, "常规", val =>
         {
             ViewModel.MovieMode = val == "电影";
@@ -303,47 +337,48 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
         });
         btnWorkMode.X = Pos.Right(lblWorkMode) + 1; btnWorkMode.Y = 4;
 
-        var btnSelectAll = new Button("全选") { X = 65, Y = 6, Visible = false };
-        var btnDeselectAll = new Button("全不选") { X = 77, Y = 6, Visible = false };
-        var btnInvertSel = new Button("反选") { X = 91, Y = 6, Visible = false };
+        var btnSelectAll = new Button { ShadowStyle = null, Text = "全选", X = 65, Y = 6, Visible = false };
+        var btnDeselectAll = new Button { ShadowStyle = null, Text = "全不选", X = 77, Y = 6, Visible = false };
+        var btnInvertSel = new Button { ShadowStyle = null, Text = "反选", X = 91, Y = 6, Visible = false };
 
-        btnSelectAll.Clicked += () => { ViewModel.SelectAll(); RefreshLists(); };
-        btnDeselectAll.Clicked += () => { ViewModel.DeselectAll(); RefreshLists(); };
-        btnInvertSel.Clicked += () => { ViewModel.InvertSelection(); RefreshLists(); };
+        btnSelectAll.Accepted += (_, _) => { ViewModel.SelectAll(); RefreshLists(); };
+        btnDeselectAll.Accepted += (_, _) => { ViewModel.DeselectAll(); RefreshLists(); };
+        btnInvertSel.Accepted += (_, _) => { ViewModel.InvertSelection(); RefreshLists(); };
 
-        cbSelectionMode.Toggled += (prev) =>
+        cbSelectionMode.ValueChanged += (_, _) =>
         {
-            ViewModel.SelectionModeEnabled = cbSelectionMode.Checked;
-            _leftListView.AllowsMarking = cbSelectionMode.Checked;
-            btnSelectAll.Visible = cbSelectionMode.Checked;
-            btnDeselectAll.Visible = cbSelectionMode.Checked;
-            btnInvertSel.Visible = cbSelectionMode.Checked;
+            ViewModel.SelectionModeEnabled = (cbSelectionMode.Value == CheckState.Checked);
+            _leftListView!.ShowMarks = cbSelectionMode.Value == CheckState.Checked;
+            _leftListView.MarkMultiple = _leftListView.ShowMarks;
+            btnSelectAll.Visible = (cbSelectionMode.Value == CheckState.Checked);
+            btnDeselectAll.Visible = (cbSelectionMode.Value == CheckState.Checked);
+            btnInvertSel.Visible = (cbSelectionMode.Value == CheckState.Checked);
             RefreshLists();
         };
 
         // 执行操作面板
-        var btnPanel = new View() { X = 1, Y = 7, Width = Dim.Fill(), Height = 1 };
-        var btnMove = new Button("重命名(移动)") { X = 0, Y = 0 };
-        var btnCopy = new Button("拷贝") { X = 20, Y = 0 };
-        var btnLink = new Button("硬链接") { X = 32, Y = 0 };
-        var btnExit = new Button("退出") { X = 48, Y = 0 };
-        btnExit.Clicked += () => Application.RequestStop();
+        var btnPanel = new View() { CanFocus = true, X = 1, Y = 7, Width = Dim.Fill(), Height = 1 };
+        var btnMove = new Button { ShadowStyle = null, Text = "重命名(移动)", X = 0, Y = 0 };
+        var btnCopy = new Button { ShadowStyle = null, Text = "拷贝", X = 20, Y = 0 };
+        var btnLink = new Button { ShadowStyle = null, Text = "硬链接", X = 32, Y = 0 };
+        var btnExit = new Button { ShadowStyle = null, Text = "退出", X = 48, Y = 0 };
+        btnExit.Accepted += (_, _) => App?.RequestStop();
 
         // 绑定实际的 IO 处理命令与刷新操作
-        btnMove.Clicked += async () =>
+        btnMove.Accepted += async (_, _) =>
         {
             await ViewModel.ProcessMoveCommand.ExecuteAsync(null);
-            Application.MainLoop.Invoke(() => { RefreshLists(); });
+            InvokeOnUiThread(() => { RefreshLists(); });
         };
-        btnCopy.Clicked += async () =>
+        btnCopy.Accepted += async (_, _) =>
         {
             await ViewModel.ProcessCopyCommand.ExecuteAsync(null);
-            Application.MainLoop.Invoke(() => { RefreshLists(); });
+            InvokeOnUiThread(() => { RefreshLists(); });
         };
-        btnLink.Clicked += async () =>
+        btnLink.Accepted += async (_, _) =>
         {
             await ViewModel.ProcessHardLinkCommand.ExecuteAsync(null);
-            Application.MainLoop.Invoke(() => { RefreshLists(); });
+            InvokeOnUiThread(() => { RefreshLists(); });
         };
 
         btnPanel.Add(btnMove, btnCopy, btnLink, btnExit);
@@ -356,111 +391,59 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
 
 
         // ======================= 中部对比列表 =======================
-        var listContainer = new View() { X = 0, Y = Pos.Bottom(topFrame), Width = Dim.Fill(), Height = Dim.Fill(12) };
+        var listContainer = new View() { CanFocus = true, X = 0, Y = Pos.Bottom(topFrame), Width = Dim.Fill(), Height = Dim.Fill(12) };
 
-        _leftFrame = new FrameView("Input.Files ()")
+        _leftFrame = new FrameView
         {
+            Title = "源文件 (0)",
             X = 0,
             Y = 0,
             Width = Dim.Percent(50),
             Height = Dim.Fill(),
-            Border = new Border() { BorderStyle = BorderStyle.Rounded }
+            BorderStyle = LineStyle.Rounded
         };
-        _leftListView = new SyncListView() { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), AllowsMarking = false };
+        _leftListView = new ListView() { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), ShowMarks = false };
         _leftFrame.Add(_leftListView);
 
-        _rightFrame = new FrameView("Output.Preview ()")
+        _rightFrame = new FrameView
         {
+            Title = "命名预览 (0)",
             X = Pos.Right(_leftFrame),
             Y = 0,
             Width = Dim.Percent(50),
             Height = Dim.Fill(),
-            Border = new Border() { BorderStyle = BorderStyle.Rounded }
+            BorderStyle = LineStyle.Rounded
         };
-        _rightListView = new SyncListView() { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), AllowsMarking = false };
+        _rightListView = new ListView() { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), ShowMarks = false };
         _rightFrame.Add(_rightListView);
 
         listContainer.Add(_leftFrame, _rightFrame);
 
-        // ---- 双栏滚动同步绑定 ----
-        _leftListView.SelectedItemChanged += OnSelectedItemChanged;
-
-        // 右侧列表选中项变化时同步到左侧
-        _rightListView.SelectedItemChanged += (e) =>
-        {
-            if (_isSyncing) return;
-            _isSyncing = true;
-            try
-            {
-                if (_leftListView.SelectedItem != e.Item)
-                    _leftListView.SelectedItem = e.Item;
-                // 触发左侧的选中回调以更新 Detail 面板
-                OnSelectedItemChanged(e);
-            }
-            finally { _isSyncing = false; }
-        };
-
-        // 左侧滚动位置变化时同步到右侧
-        _leftListView.TopItemChanged += (topItem) =>
-        {
-            if (_isSyncing) return;
-            _isSyncing = true;
-            try { _rightListView.TopItem = topItem; }
-            finally { _isSyncing = false; }
-        };
-
-        // 右侧滚动位置变化时同步到左侧
-        _rightListView.TopItemChanged += (topItem) =>
-        {
-            if (_isSyncing) return;
-            _isSyncing = true;
-            try { _leftListView.TopItem = topItem; }
-            finally { _isSyncing = false; }
-        };
-
-        // 当多选模式下用户按空格/点击更改了选中状态，我们需要将其同步到 ViewModel (但没有官方的 MarkChanged，所以我们用鼠标事件和键盘事件捕获)
-        _leftListView.KeyPress += (e) =>
-        {
-            if (e.KeyEvent.Key == Key.Space && _leftListView.AllowsMarking && _leftListView.SelectedItem >= 0)
-            {
-                // 让它自带的处理先过，然后再把状态同步到 IsSelected
-                Application.MainLoop.Invoke(() =>
-                {
-                    ViewModel.MediaFiles[_leftListView.SelectedItem].IsSelected = _leftListView.Source.IsMarked(_leftListView.SelectedItem);
-                });
-            }
-        };
-        _leftListView.MouseClick += (e) =>
-        {
-            if (_leftListView.AllowsMarking && e.MouseEvent.Flags.HasFlag(MouseFlags.Button1Clicked))
-            {
-                Application.MainLoop.Invoke(() =>
-                {
-                    if (_leftListView.SelectedItem >= 0)
-                        ViewModel.MediaFiles[_leftListView.SelectedItem].IsSelected = _leftListView.Source.IsMarked(_leftListView.SelectedItem);
-                });
-            }
-        };
-
+        // v2 的 ValueChanged 使用可空索引，ViewportChanged 直接通知滚动位置变化。
+        _leftListView.ValueChanged += (_, e) => SelectItem(e.NewValue);
+        _rightListView.ValueChanged += (_, e) => SelectItem(e.NewValue);
+        _leftListView.ViewportChanged += (_, _) => SyncScroll(_leftListView, _rightListView);
+        _rightListView.ViewportChanged += (_, _) => SyncScroll(_rightListView, _leftListView);
 
         // ======================= 底部单体参数修改区 (中下部参数区) =======================
-        var detailFrame = new FrameView("Item.Details ()")
+        var detailFrame = new FrameView
         {
+            Title = "文件参数",
             X = 0,
             Y = Pos.Bottom(listContainer),
             Width = Dim.Fill(),
             Height = 9,
-            Border = new Border() { BorderStyle = BorderStyle.Rounded }
+            BorderStyle = LineStyle.Rounded
         };
 
         // ---- 必须项参数区 (第 0 行): 季 / 集 / 分辨率 / 质量 / 语言 ----
-        var lblDetSeason = new Label("季:") { X = 1, Y = 0 };
-        _detailSeasonField = new TextField("") { X = Pos.Right(lblDetSeason) + 1, Y = 0, Width = 4 };
-        _detailSeasonField.TextChanged += (e) => UpdateSelectedItemProperty(prop => prop.Season = int.TryParse(_detailSeasonField.Text.ToString(), out int val) ? val : null);
+        var lblDetSeason = new Label { Text = "季:", X = 1, Y = 0 };
+        _detailSeasonField = new TextField { Text = "", X = Pos.Right(lblDetSeason) + 1, Y = 0, Width = 4 };
+        _detailSeasonField.TextChanged += (_, _) => UpdateSelectedItemProperty(prop => prop.Season = int.TryParse(_detailSeasonField.Text.ToString(), out int val) ? val : null);
 
-        var lblDetEp = new Label("集:") { X = Pos.Right(_detailSeasonField) + 2, Y = 0 };
-        _detailEpisodeField = new TextField("") { X = Pos.Right(lblDetEp) + 1, Y = 0, Width = 8 };
-        _detailEpisodeField.TextChanged += (e) => UpdateSelectedItemProperty(prop =>
+        var lblDetEp = new Label { Text = "集:", X = Pos.Right(_detailSeasonField) + 2, Y = 0 };
+        _detailEpisodeField = new TextField { Text = "", X = Pos.Right(lblDetEp) + 1, Y = 0, Width = 8 };
+        _detailEpisodeField.TextChanged += (_, _) => UpdateSelectedItemProperty(prop =>
         {
             string text = _detailEpisodeField.Text.ToString() ?? "";
             if (text.Contains('-'))
@@ -476,28 +459,28 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
             }
         });
 
-        var lblDetRes = new Label("分辨率:") { X = Pos.Right(_detailEpisodeField) + 2, Y = 0 };
+        var lblDetRes = new Label { Text = "分辨率:", X = Pos.Right(_detailEpisodeField) + 2, Y = 0 };
         _detailResolutionBtn = CreateCycleButton(_resolutions, "", val => UpdateSelectedItemProperty(prop => prop.Resolution = val));
         _detailResolutionBtn.X = Pos.Right(lblDetRes) + 1; _detailResolutionBtn.Y = 0;
 
-        var lblDetQa = new Label("质量:") { X = Pos.Right(_detailResolutionBtn) + 2, Y = 0 };
+        var lblDetQa = new Label { Text = "质量:", X = Pos.Right(_detailResolutionBtn) + 2, Y = 0 };
         _detailQualityBtn = CreateCycleButton(_qualities, "", val => UpdateSelectedItemProperty(prop => prop.Quality = val));
         _detailQualityBtn.X = Pos.Right(lblDetQa) + 1; _detailQualityBtn.Y = 0;
 
-        var lblDetLang = new Label("语言:") { X = Pos.Right(_detailQualityBtn) + 2, Y = 0 };
-        _detailLanguageField = new TextField("") { X = Pos.Right(lblDetLang) + 1, Y = 0, Width = 8 };
-        _detailLanguageField.TextChanged += (e) => UpdateSelectedItemProperty(prop => prop.Language = _detailLanguageField.Text.ToString());
+        var lblDetLang = new Label { Text = "语言:", X = Pos.Right(_detailQualityBtn) + 2, Y = 0 };
+        _detailLanguageField = new TextField { Text = "", X = Pos.Right(lblDetLang) + 1, Y = 0, Width = 8 };
+        _detailLanguageField.TextChanged += (_, _) => UpdateSelectedItemProperty(prop => prop.Language = _detailLanguageField.Text.ToString());
 
         // ---- 可选项参数区 (第 1 行): 视频编码 / 色彩深度 / 音频编码 / 音频声道 / 发布组 ----
-        var lblDetVC = new Label("视频编码:") { X = 1, Y = 2 };
+        var lblDetVC = new Label { Text = "视频编码:", X = 1, Y = 2 };
         _detailVideoCodecBtn = CreateCycleButton(_videoCodecs, "", val => UpdateSelectedItemProperty(prop => prop.VideoCodec = val));
         _detailVideoCodecBtn.X = Pos.Right(lblDetVC) + 1; _detailVideoCodecBtn.Y = 2;
 
-        var lblDetBD = new Label("色深:") { X = Pos.Right(_detailVideoCodecBtn) + 2, Y = 2 };
+        var lblDetBD = new Label { Text = "色深:", X = Pos.Right(_detailVideoCodecBtn) + 2, Y = 2 };
         _detailBitDepthBtn = CreateCycleButton(_bitDepths, "", val => UpdateSelectedItemProperty(prop => prop.BitDepth = val));
         _detailBitDepthBtn.X = Pos.Right(lblDetBD) + 1; _detailBitDepthBtn.Y = 2;
 
-        var lblDetAC = new Label("音频编码:") { X = Pos.Right(_detailBitDepthBtn) + 2, Y = 2 };
+        var lblDetAC = new Label { Text = "音频编码:", X = Pos.Right(_detailBitDepthBtn) + 2, Y = 2 };
         _detailAudioCodecBtn = CreateCycleButton(_audioCodecs, "", val => 
         {
             UpdateSelectedItemProperty(prop => 
@@ -507,63 +490,65 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
                 if (autoChannel != null)
                 {
                     prop.AudioChannel = autoChannel;
-                    _detailAudioChannelBtn.Text = autoChannel;
+                    _detailAudioChannelBtn!.Text = autoChannel;
                 }
             });
         });
         _detailAudioCodecBtn.X = Pos.Right(lblDetAC) + 1; _detailAudioCodecBtn.Y = 2;
 
-        var lblDetACh = new Label("声道:") { X = Pos.Right(_detailAudioCodecBtn) + 2, Y = 2 };
+        var lblDetACh = new Label { Text = "声道:", X = Pos.Right(_detailAudioCodecBtn) + 2, Y = 2 };
         _detailAudioChannelBtn = CreateCycleButton(_audioChannels, "", val => UpdateSelectedItemProperty(prop => prop.AudioChannel = val));
         _detailAudioChannelBtn.X = Pos.Right(lblDetACh) + 1; _detailAudioChannelBtn.Y = 2;
 
-        var lblDetRG = new Label("发布组:") { X = Pos.Right(_detailAudioChannelBtn) + 2, Y = 2 };
-        _detailReleaseGroupField = new TextField("") { X = Pos.Right(lblDetRG) + 1, Y = 2, Width = 15 };
-        _detailReleaseGroupField.TextChanged += (e) => UpdateSelectedItemProperty(prop => prop.ReleaseGroup = _detailReleaseGroupField.Text.ToString());
+        var lblDetRG = new Label { Text = "发布组:", X = Pos.Right(_detailAudioChannelBtn) + 2, Y = 2 };
+        _detailReleaseGroupField = new TextField { Text = "", X = Pos.Right(lblDetRG) + 1, Y = 2, Width = 15 };
+        _detailReleaseGroupField.TextChanged += (_, _) => UpdateSelectedItemProperty(prop => prop.ReleaseGroup = _detailReleaseGroupField.Text.ToString());
 
-        _detailOriginalNameLabel = new Label("") { X = 1, Y = 4, Width = Dim.Fill() - 1 };
-        _detailMatchedVideoLabel = new Label("") { X = 1, Y = 5, Width = Dim.Fill() - 1, Visible = false };
-        _detailTargetNameLabel = new Label("") { X = 1, Y = 6, Width = Dim.Fill() - 1 };
+        _detailOriginalNameLabel = new Label { Text = "", X = 1, Y = 4, Width = Dim.Fill() - 1 };
+        _detailMatchedVideoLabel = new Label { Text = "", X = 1, Y = 5, Width = Dim.Fill() - 1, Visible = false };
+        _detailTargetNameLabel = new Label { Text = "", X = 1, Y = 6, Width = Dim.Fill() - 1 };
 
         detailFrame.Add(lblDetSeason, _detailSeasonField, lblDetEp, _detailEpisodeField, lblDetRes, _detailResolutionBtn, lblDetQa, _detailQualityBtn, lblDetLang, _detailLanguageField);
         detailFrame.Add(lblDetVC, _detailVideoCodecBtn, lblDetBD, _detailBitDepthBtn, lblDetAC, _detailAudioCodecBtn, lblDetACh, _detailAudioChannelBtn, lblDetRG, _detailReleaseGroupField);
         detailFrame.Add(_detailOriginalNameLabel, _detailMatchedVideoLabel, _detailTargetNameLabel);
 
         // ======================= 最底部状态栏 =======================
-        var statusFrame = new FrameView("Status")
+        var statusFrame = new FrameView
         {
+            Title = "Status",
             X = 0,
             Y = Pos.Bottom(detailFrame),
             Width = Dim.Fill(),
             Height = 3,
-            Border = new Border() { BorderStyle = BorderStyle.Rounded }
+            BorderStyle = LineStyle.Rounded
         };
 
-        var errorTheme = new ColorScheme()
+        var errorTheme = new Scheme()
         {
-            Normal = Application.Driver.MakeAttribute(Color.Red, Color.Black),
-            HotNormal = Application.Driver.MakeAttribute(Color.BrightRed, Color.Black)
+            Normal = new Terminal.Gui.Drawing.Attribute(Color.Red, Color.Black),
+            HotNormal = new Terminal.Gui.Drawing.Attribute(Color.BrightRed, Color.Black)
         };
-        var normalTheme = new ColorScheme()
+        var normalTheme = new Scheme()
         {
-            Normal = Application.Driver.MakeAttribute(Color.Gray, Color.Black),
-            HotNormal = Application.Driver.MakeAttribute(Color.White, Color.Black)
+            Normal = new Terminal.Gui.Drawing.Attribute(Color.Gray, Color.Black),
+            HotNormal = new Terminal.Gui.Drawing.Attribute(Color.White, Color.Black)
         };
 
-        _statusMsgLabel = new Label("Status: Ready") { X = 1, Y = 0, Width = Dim.Fill() - 1, ColorScheme = normalTheme };
-        _statusPathLabel = new Label("") { X = 1, Y = 0, Width = 0, Visible = false }; // 隐藏备用
+        _statusMsgLabel = new Label { Text = "Status: Ready", X = 1, Y = 0, Width = Dim.Fill() - 1 };
+        _statusMsgLabel.SetScheme(normalTheme);
 
         // CTRL-Q 快捷键提示标签
-        var lblShortcut = new Label("CTRL-Q 退出") { X = Pos.AnchorEnd(14), Y = 0, ColorScheme = normalTheme };
+        var lblShortcut = new Label { Text = "CTRL-Q 退出", X = Pos.AnchorEnd(14), Y = 0 };
 
+        lblShortcut.SetScheme(normalTheme);
         statusFrame.Add(_statusMsgLabel, lblShortcut);
 
         // 绑定全局快捷键
-        KeyPress += (e) =>
+        KeyDown += (_, e) =>
         {
-            if (e.KeyEvent.Key == (Key.CtrlMask | Key.Q))
+            if (e == Key.Q.WithCtrl)
             {
-                Application.RequestStop();
+                App?.RequestStop();
                 e.Handled = true;
             }
         };
@@ -572,22 +557,22 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
         {
             if (e.PropertyName == nameof(MainViewModel.GlobalStatusMessage))
             {
-                Application.MainLoop.Invoke(() =>
+                InvokeOnUiThread(() =>
                 {
                     string msg = ViewModel.GlobalStatusMessage;
                     _statusMsgLabel.Text = msg;
 
                     if (msg.Contains("Error", StringComparison.OrdinalIgnoreCase) || msg.Contains("失败") || msg.Contains("异常"))
-                        _statusMsgLabel.ColorScheme = errorTheme;
+                        _statusMsgLabel.SetScheme(errorTheme);
                     else
-                        _statusMsgLabel.ColorScheme = normalTheme;
+                        _statusMsgLabel.SetScheme(normalTheme);
 
-                    statusFrame.SetNeedsDisplay();
+                    statusFrame.SetNeedsDraw();
                 });
             }
             else if (e.PropertyName == nameof(MainViewModel.SelectedItem))
             {
-                Application.MainLoop.Invoke(() =>
+                InvokeOnUiThread(() =>
                 {
                     var curItem = ViewModel.SelectedItem;
                     if (curItem != null)
@@ -598,7 +583,7 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
                             ViewModel.GlobalStatusMessage = $"[选定单项错误] {curItem.StatusMessage}";
                         }
                     }
-                    statusFrame.SetNeedsDisplay();
+                    statusFrame.SetNeedsDraw();
                 });
             }
         };
@@ -653,7 +638,7 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
 
     private void UpdateSelectedItemProperty(Action<MediaFileItem> updateAction)
     {
-        if (ViewModel.SelectedItem != null && !_leftListView.HasFocus && !_rightListView.HasFocus)
+        if (!_isUpdatingDetails && ViewModel.SelectedItem != null)
         {
             updateAction(ViewModel.SelectedItem);
             ViewModel.RecalculateTargetFileName(ViewModel.SelectedItem);
@@ -661,23 +646,20 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
         }
     }
 
-    private void OnSelectedItemChanged(ListViewItemEventArgs e)
+    private void SelectItem(int? index)
     {
-        // 字幕模式下左侧列表可能只显示部分文件，需要映射回 MediaFiles 索引
+        if (_isSyncing || _isRefreshing) return;
         var displayItems = GetDisplayItems();
-        if (e.Item >= 0 && e.Item < displayItems.Count)
+        if (index is not int selected || selected < 0 || selected >= displayItems.Count) return;
+
+        _isSyncing = true;
+        _isUpdatingDetails = true;
+        try
         {
-            var item = displayItems[e.Item];
+            _leftListView.Value = selected;
+            _rightListView.Value = selected;
+            var item = displayItems[selected];
             ViewModel.SelectedItem = item;
-
-            // 同步右侧列表选中（带护卫防止递归）
-            if (!_isSyncing && _rightListView.SelectedItem != e.Item)
-            {
-                _isSyncing = true;
-                try { _rightListView.SelectedItem = e.Item; }
-                finally { _isSyncing = false; }
-            }
-
             // 必须项
             _detailSeasonField.Text = item.Season?.ToString() ?? "";
             // 集数显示：多集显示为 "1-3"，单集显示为 "1"
@@ -694,7 +676,6 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
             _detailQualityBtn.Text = string.IsNullOrEmpty(item.Quality) ? "(无)" : item.Quality;
 
             // 可选项同步
-            // 可选项同步
             _detailVideoCodecBtn.Text = string.IsNullOrEmpty(item.VideoCodec) ? "(无)" : item.VideoCodec;
             _detailBitDepthBtn.Text = string.IsNullOrEmpty(item.BitDepth) ? "(无)" : item.BitDepth;
             _detailAudioCodecBtn.Text = string.IsNullOrEmpty(item.AudioCodec) ? "(无)" : item.AudioCodec;
@@ -704,6 +685,28 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
 
             UpdateDetailLabels();
         }
+        finally
+        {
+            _isUpdatingDetails = false;
+            _isSyncing = false;
+        }
+    }
+
+    private void SyncScroll(ListView source, ListView target)
+    {
+        if (_isSyncing || _isRefreshing) return;
+        _isSyncing = true;
+        try
+        {
+            target.Viewport = target.Viewport with { Y = source.Viewport.Y };
+        }
+        finally { _isSyncing = false; }
+    }
+
+    private void InvokeOnUiThread(Action action)
+    {
+        if (App is { } app) app.Invoke(action);
+        else action();
     }
 
     private void UpdateDetailLabels()
@@ -738,44 +741,45 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
 
     public void RefreshLists()
     {
+        if (_isRefreshing) return;
         var displayItems = GetDisplayItems();
+        int selectedIndex = ViewModel.SelectedItem is { } item ? displayItems.IndexOf(item) : -1;
+        int? selection = displayItems.Count == 0 ? null
+            : selectedIndex >= 0 ? selectedIndex
+            : Math.Clamp(_leftListView.Value ?? 0, 0, displayItems.Count - 1);
+        var leftViewport = _leftListView.Viewport;
+        var rightViewport = _rightListView.Viewport;
 
-        if (ViewModel.SubtitleMatchingMode)
+        _isRefreshing = true;
+        try
         {
-            // 字幕匹配模式：左侧显示字幕文件原名，右侧显示"匹配的视频名 + 目标字幕名"
-            var leftSource = displayItems.Select(x => x.OriginalFileName + "\n").ToList();
-            var rightSource = displayItems.Select(x =>
+            var leftSource = new ObservableCollection<string>(displayItems.Select(x => x.OriginalFileName));
+            var rightSource = new ObservableCollection<string>(displayItems.Select(x =>
             {
-                string videoLine = x.AssociatedVideoItem != null
-                    ? $"→ {Path.GetFileName(x.AssociatedVideoItem.TargetFileName)}"
-                    : "→ (未匹配视频)";
-                string subtitleLine = $"↓ {Path.GetFileName(x.TargetFileName)}";
-                return $"{videoLine}\n{subtitleLine}";
-            }).ToList();
+                if (!ViewModel.SubtitleMatchingMode) return x.TargetFileName;
+                string videoName = x.AssociatedVideoItem != null
+                    ? Path.GetFileName(x.AssociatedVideoItem.TargetFileName)
+                    : "(未匹配视频)";
+                return $"→ {videoName}  ↓ {Path.GetFileName(x.TargetFileName)}";
+            }));
 
-            _leftListView.SetSource(leftSource);
+            _leftListView.Source = new MediaListSource(leftSource, displayItems);
             _rightListView.SetSource(rightSource);
-        }
-        else
-        {
-            // 常规模式：左侧显示原文件名，右侧显示重命名预览
-            var leftSource = displayItems.Select(x => x.OriginalFileName).ToList();
-            var rightSource = displayItems.Select(x => x.TargetFileName).ToList();
-
-            _leftListView.SetSource(leftSource);
-            _rightListView.SetSource(rightSource);
-        }
-
-        // 同步勾选状态
-        if (_leftListView.AllowsMarking)
-        {
             for (int i = 0; i < displayItems.Count; i++)
-            {
                 _leftListView.Source.SetMark(i, displayItems[i].IsSelected);
-            }
-        }
 
-        // 更新标题栏文件数
+            _leftListView.Value = selection;
+            _rightListView.Value = selection;
+            _leftListView.Viewport = leftViewport;
+            _rightListView.Viewport = rightViewport;
+        }
+        finally { _isRefreshing = false; }
+
+        // 编辑中的文本可能仍是 "1-" 等未完成输入；只在选中对象变化时回填参数。
+        if (selection is int selected && !ReferenceEquals(ViewModel.SelectedItem, displayItems[selected]))
+            SelectItem(selection);
+        else if (!selection.HasValue)
+            ViewModel.SelectedItem = null;
         UpdateFrameTitles();
         UpdateDetailLabels();
     }
@@ -805,13 +809,13 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
 
         if (ViewModel.SubtitleMatchingMode)
         {
-            _leftFrame.Title = $"Subtitle.Files ({count})";
-            _rightFrame.Title = $"Match.Preview ({count})";
+            _leftFrame.Title = $"字幕文件 ({count})";
+            _rightFrame.Title = $"字幕匹配预览 ({count})";
         }
         else
         {
-            _leftFrame.Title = $"Input.Files ({count})";
-            _rightFrame.Title = $"Output.Preview ({count})";
+            _leftFrame.Title = $"源文件 ({count})";
+            _rightFrame.Title = $"命名预览 ({count})";
         }
     }
 
@@ -820,13 +824,16 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
     /// </summary>
     private void SetupPathAutocomplete(TextField textField)
     {
+        // 初次显示从盘符/根目录开始；用户输入时仍由 TextField 正常跟随光标滚动。
+        textField.InsertionPoint = 0;
         // 确保使用弹窗样式的自动补全 (默认包含)
         if (textField.Autocomplete != null)
         {
-            textField.Autocomplete.AllSuggestions = new List<string>();
+            var generator = new SingleWordSuggestionGenerator();
+            textField.Autocomplete.SuggestionGenerator = generator;
 
             // 监听输入动态生成候选项
-            textField.TextChanged += (e) =>
+            textField.TextChanged += (_, _) =>
             {
                 try
                 {
@@ -863,7 +870,7 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
                             .Select(d => Path.GetFileName(d) + Path.DirectorySeparatorChar)
                             .ToList();
 
-                        textField.Autocomplete.AllSuggestions = directories;
+                        generator.AllSuggestions = directories;
                     }
                 }
                 catch

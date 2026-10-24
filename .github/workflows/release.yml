@@ -21,7 +21,7 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v5
       with:
-        dotnet-version: 8.0.x
+        dotnet-version: 10.0.x
 
     - name: Restore dependencies
       run: dotnet restore
@@ -30,14 +30,14 @@ jobs:
       run: dotnet build --no-restore --configuration Debug
 
     - name: Test
-      run: dotnet test --no-build --configuration Debug --verbosity normal
+      run: dotnet test --solution SeiriTUI.slnx --no-build --configuration Debug --verbosity normal
 
   build-deb:
     needs: test
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        debian: ['bullseye', 'bookworm', 'trixie']
+        debian: ['bookworm', 'trixie']
     
     container:
       image: debian:${{ matrix.debian }}
@@ -55,7 +55,7 @@ jobs:
         run: |
           wget https://dot.net/v1/dotnet-install.sh -O dotnet-install.sh
           chmod +x ./dotnet-install.sh
-          ./dotnet-install.sh --channel 8.0 
+          ./dotnet-install.sh --channel 10.0
           ln -s ~/.dotnet/dotnet /usr/bin/dotnet
       
       - name: Set version

@@ -455,7 +455,7 @@ public class MainViewModelTests
     [InlineData("AC-3", "5.1")]
     [InlineData("TrueHD", "7.1")]
     [InlineData("UnknownCodec", null)]
-    public void GetDefaultChannelForCodec_ShouldReturnCorrectChannel(string codec, string expectedChannel)
+    public void GetDefaultChannelForCodec_ShouldReturnCorrectChannel(string codec, string? expectedChannel)
     {
         var result = MainViewModel.GetDefaultChannelForCodec(codec);
         result.Should().Be(expectedChannel);

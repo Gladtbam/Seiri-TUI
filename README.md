@@ -28,7 +28,7 @@
 ## 🚀 编译与运行
 
 ### 1. 环境要求
-请确保已安装 [.NET SDK](https://dotnet.microsoft.com/download)。
+请确保已安装 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。
 
 ### 2. 本地构建与运行
 ```bash
@@ -38,6 +38,10 @@ cd Seiri-TUI
 
 # 直接运行
 dotnet run --project SeiriTUI/SeiriTUI.csproj
+
+# 构建与测试（使用 Microsoft.Testing.Platform）
+dotnet build SeiriTUI.slnx
+dotnet test --solution SeiriTUI.slnx
 ```
 
 # 3. GitHub Actions 自动构建
