@@ -30,8 +30,9 @@ public class MainWindow : Window
 
     public readonly MainViewModel ViewModel;
 
-    private ListView _leftListView;
-    private ListView _rightListView;
+    private MediaListView _leftListView;
+    private MediaListView _rightListView;
+    private Label _emptyPreviewLabel;
     private bool _isSyncing; // 滚动同步护卫标志，防止循环触发
     private bool _isUpdatingDetails;
     private bool _isRefreshing;
@@ -122,21 +123,101 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
         UpdateFrameTitles();
     }
 
+    // 字幕模式每个文件占两行；保留 ListView 的搜索、翻页、鼠标及横向滚动行为。
+    private sealed class MediaListView : ListView
+    {
+        public int RowsPerItem { get; set; } = 1;
+        public Func<int, bool>? IsWarningRow { get; set; }
+
+        public MediaListView()
+        {
+            AddCommand(Command.Down, () => MoveFile(true));
+            AddCommand(Command.Up, () => MoveFile(false));
+            AddCommand(Command.DownExtend, () => MoveFile(true, true));
+            AddCommand(Command.UpExtend, () => MoveFile(false, true));
+            AddCommand(Command.PageDown, () => MovePage(true));
+            AddCommand(Command.PageUp, () => MovePage(false));
+            AddCommand(Command.PageDownExtend, () => MovePage(true, true));
+            AddCommand(Command.PageUpExtend, () => MovePage(false, true));
+            KeyBindings.Remove(Key.CursorLeft);
+            KeyBindings.Remove(Key.CursorRight);
+            KeyBindings.Add(Key.CursorLeft, Command.ScrollLeft);
+            KeyBindings.Add(Key.CursorRight, Command.ScrollRight);
+            ValueChanged += (_, _) => EnsureFileVisible();
+        }
+
+        private bool MoveFile(bool forward, bool extend = false)
+        {
+            if (RowsPerItem == 1) return forward ? MoveDown(extend) : MoveUp(extend);
+            if (Source is not { Count: > 0 }) return false;
+            if (Value is int row && (forward ? row / RowsPerItem == (Source.Count - 1) / RowsPerItem : row / RowsPerItem == 0))
+            {
+                EnsureFileVisible();
+                return false;
+            }
+
+            bool moved = false;
+            for (int i = 0; i < RowsPerItem; i++)
+                moved |= forward ? MoveDown(extend) : MoveUp(extend);
+            return moved;
+        }
+
+        private bool MovePage(bool forward, bool extend = false)
+        {
+            bool moved = forward ? MovePageDown(extend) : MovePageUp(extend);
+            EnsureFileVisible();
+            return moved;
+        }
+
+        private void EnsureFileVisible()
+        {
+            if (RowsPerItem == 1 || Value is not int row || Viewport.Height < RowsPerItem) return;
+            int firstRow = row / RowsPerItem * RowsPerItem;
+            int top = Viewport.Y;
+            if (firstRow < top) top = firstRow;
+            else if (firstRow + RowsPerItem > Viewport.Bottom) top = firstRow + RowsPerItem - Viewport.Height;
+            if (top != Viewport.Y) Viewport = Viewport with { Y = top };
+        }
+
+        public override void OnRowRender(ListViewRowEventArgs args)
+        {
+            base.OnRowRender(args);
+            if (RowsPerItem == 1) return;
+            bool selected = Value is int row && row / RowsPerItem == args.Row / RowsPerItem;
+            var attribute = GetAttributeForRole(selected ? HasFocus ? VisualRole.Focus : VisualRole.Active : VisualRole.Normal);
+            if (IsWarningRow?.Invoke(args.Row) == true)
+                attribute = attribute with { Foreground = Color.BrightYellow };
+            args.RowAttribute = attribute;
+        }
+    }
+
     // 所有勾选命令都经 IListDataSource.SetMark，直接绑定显示项，避免筛选后索引错位。
     private sealed class MediaListSource : ListWrapper<string>, IListDataSource
     {
         private readonly IReadOnlyList<MediaFileItem> _items;
+        private readonly int _rowsPerItem;
 
-        public MediaListSource(ObservableCollection<string> source, IReadOnlyList<MediaFileItem> items) : base(source)
+        public MediaListSource(ObservableCollection<string> source, IReadOnlyList<MediaFileItem> items, int rowsPerItem) : base(source)
         {
             _items = items;
+            _rowsPerItem = rowsPerItem;
         }
 
         void IListDataSource.SetMark(int index, bool value)
         {
-            base.SetMark(index, value);
-            if (index >= 0 && index < _items.Count)
-                _items[index].IsSelected = value;
+            if (index < 0 || index >= Count) return;
+            int item = index / _rowsPerItem;
+            for (int row = 0; row < _rowsPerItem; row++)
+                base.SetMark(item * _rowsPerItem + row, value);
+            _items[item].IsSelected = value;
+        }
+
+        bool IListDataSource.RenderMark(ListView list, int item, int row, bool isMarked, bool markMultiple)
+        {
+            if (item % _rowsPerItem == 0) return false;
+            list.Move(0, row);
+            list.AddStr("  ");
+            return true;
         }
     }
 
@@ -198,7 +279,7 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
         nameof(_detailQualityBtn), nameof(_detailVideoCodecBtn), nameof(_detailBitDepthBtn),
         nameof(_detailAudioCodecBtn), nameof(_detailAudioChannelBtn), nameof(_detailReleaseGroupField),
         nameof(_detailOriginalNameLabel), nameof(_detailTargetNameLabel), nameof(_detailMatchedVideoLabel),
-        nameof(_leftFrame), nameof(_rightFrame), nameof(_statusMsgLabel))]
+        nameof(_leftFrame), nameof(_rightFrame), nameof(_statusMsgLabel), nameof(_emptyPreviewLabel))]
     private void BuildUi()
     {
         Action? updateVisibility = null;
@@ -402,7 +483,7 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
             Height = Dim.Fill(),
             BorderStyle = LineStyle.Rounded
         };
-        _leftListView = new ListView() { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), ShowMarks = false };
+        _leftListView = new MediaListView() { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), ShowMarks = false };
         _leftFrame.Add(_leftListView);
 
         _rightFrame = new FrameView
@@ -414,8 +495,13 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
             Height = Dim.Fill(),
             BorderStyle = LineStyle.Rounded
         };
-        _rightListView = new ListView() { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), ShowMarks = false };
-        _rightFrame.Add(_rightListView);
+        _rightListView = new MediaListView() { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), ShowMarks = false };
+        _emptyPreviewLabel = new Label
+        {
+            Text = "暂无字幕文件\n扫描目录后在此查看匹配结果",
+            X = 1, Y = 1, Width = Dim.Fill(1), Height = 2, Visible = false
+        };
+        _rightFrame.Add(_rightListView, _emptyPreviewLabel);
 
         listContainer.Add(_leftFrame, _rightFrame);
 
@@ -650,15 +736,18 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
     {
         if (_isSyncing || _isRefreshing) return;
         var displayItems = GetDisplayItems();
-        if (index is not int selected || selected < 0 || selected >= displayItems.Count) return;
+        if (index is not int row || row < 0) return;
+        int selected = row / _leftListView.RowsPerItem;
+        if (selected >= displayItems.Count) return;
 
         _isSyncing = true;
         _isUpdatingDetails = true;
         try
         {
-            _leftListView.Value = selected;
-            _rightListView.Value = selected;
+            _leftListView.Value = row;
+            _rightListView.Value = row;
             var item = displayItems[selected];
+            if (ReferenceEquals(ViewModel.SelectedItem, item)) return;
             ViewModel.SelectedItem = item;
             // 必须项
             _detailSeasonField.Text = item.Season?.ToString() ?? "";
@@ -744,40 +833,62 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
         if (_isRefreshing) return;
         var displayItems = GetDisplayItems();
         int selectedIndex = ViewModel.SelectedItem is { } item ? displayItems.IndexOf(item) : -1;
+        int previousRowsPerItem = _leftListView.RowsPerItem;
+        int rowsPerItem = ViewModel.SubtitleMatchingMode ? 2 : 1;
         int? selection = displayItems.Count == 0 ? null
             : selectedIndex >= 0 ? selectedIndex
-            : Math.Clamp(_leftListView.Value ?? 0, 0, displayItems.Count - 1);
+            : Math.Clamp((_leftListView.Value ?? 0) / previousRowsPerItem, 0, displayItems.Count - 1);
         var leftViewport = _leftListView.Viewport;
         var rightViewport = _rightListView.Viewport;
 
         _isRefreshing = true;
         try
         {
-            var leftSource = new ObservableCollection<string>(displayItems.Select(x => x.OriginalFileName));
-            var rightSource = new ObservableCollection<string>(displayItems.Select(x =>
+            var leftSource = new ObservableCollection<string>();
+            var rightSource = new ObservableCollection<string>();
+            foreach (var file in displayItems)
             {
-                if (!ViewModel.SubtitleMatchingMode) return x.TargetFileName;
-                string videoName = x.AssociatedVideoItem != null
-                    ? Path.GetFileName(x.AssociatedVideoItem.TargetFileName)
-                    : "(未匹配视频)";
-                return $"→ {videoName}  ↓ {Path.GetFileName(x.TargetFileName)}";
-            }));
+                leftSource.Add(file.OriginalFileName);
+                if (rowsPerItem == 1)
+                {
+                    rightSource.Add(file.TargetFileName);
+                    continue;
+                }
+                bool matched = file.AssociatedVideoItem != null;
+                leftSource.Add(matched ? "  已匹配" : "  未匹配，请检查季/集");
+                rightSource.Add(matched
+                    ? $"匹配视频: {file.AssociatedVideoItem!.OriginalFileName}"
+                    : "匹配视频: 未匹配，请检查季/集");
+                rightSource.Add($"目标字幕: {(matched ? "" : "[回退命名] ")}{Path.GetFileName(file.TargetFileName)}");
+            }
 
-            _leftListView.Source = new MediaListSource(leftSource, displayItems);
+            _leftListView.RowsPerItem = _rightListView.RowsPerItem = rowsPerItem;
+            _leftListView.IsWarningRow = row => row / rowsPerItem < displayItems.Count
+                && row % rowsPerItem == 1 && displayItems[row / rowsPerItem].AssociatedVideoItem == null;
+            _rightListView.IsWarningRow = row => row / rowsPerItem < displayItems.Count
+                && displayItems[row / rowsPerItem].AssociatedVideoItem == null;
+            _leftListView.Source = new MediaListSource(leftSource, displayItems, rowsPerItem);
             _rightListView.SetSource(rightSource);
             for (int i = 0; i < displayItems.Count; i++)
-                _leftListView.Source.SetMark(i, displayItems[i].IsSelected);
+                _leftListView.Source.SetMark(i * rowsPerItem, displayItems[i].IsSelected);
 
-            _leftListView.Value = selection;
-            _rightListView.Value = selection;
-            _leftListView.Viewport = leftViewport;
-            _rightListView.Viewport = rightViewport;
+            _leftListView.Value = selection * rowsPerItem;
+            _rightListView.Value = selection * rowsPerItem;
+            _leftListView.Viewport = leftViewport with
+            {
+                Y = previousRowsPerItem == rowsPerItem ? leftViewport.Y : leftViewport.Y / previousRowsPerItem * rowsPerItem
+            };
+            _rightListView.Viewport = rightViewport with
+            {
+                Y = previousRowsPerItem == rowsPerItem ? rightViewport.Y : rightViewport.Y / previousRowsPerItem * rowsPerItem
+            };
+            _emptyPreviewLabel.Visible = ViewModel.SubtitleMatchingMode && displayItems.Count == 0;
         }
         finally { _isRefreshing = false; }
 
         // 编辑中的文本可能仍是 "1-" 等未完成输入；只在选中对象变化时回填参数。
         if (selection is int selected && !ReferenceEquals(ViewModel.SelectedItem, displayItems[selected]))
-            SelectItem(selection);
+            SelectItem(selected * rowsPerItem);
         else if (!selection.HasValue)
             ViewModel.SelectedItem = null;
         UpdateFrameTitles();
@@ -810,7 +921,8 @@ $@"Seiri-TUI · 现代化终端刮削辅助工具
         if (ViewModel.SubtitleMatchingMode)
         {
             _leftFrame.Title = $"字幕文件 ({count})";
-            _rightFrame.Title = $"字幕匹配预览 ({count})";
+            int matched = displayItems.Count(item => item.AssociatedVideoItem != null);
+            _rightFrame.Title = $"字幕匹配预览 (已匹配 {matched}/{count})";
         }
         else
         {
