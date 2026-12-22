@@ -1,0 +1,65 @@
+namespace SeiriTUI.Models;
+
+/// <summary>扫描到的一个媒体文件，以及它的参数、预览和处理状态。</summary>
+public sealed class MediaFile(string path, MediaKind kind, MediaTags parsed, string? movieTitle = null)
+{
+    public string Path { get; } = path;
+    public string Name { get; } = System.IO.Path.GetFileName(path);
+    public string Extension { get; } = System.IO.Path.GetExtension(path);
+    public MediaKind Kind { get; } = kind;
+
+    /// <summary>扫描时的文件名。移动后保持不变，用来判断字幕、音轨与视频是否属于同一组。</summary>
+    public string ScannedName { get; private init; } = System.IO.Path.GetFileName(path);
+
+    /// <summary>从文件名自动识别的参数，优先级最低。</summary>
+    public MediaTags Parsed { get; } = parsed;
+
+    /// <summary>按电影理解时的片名：不会在末尾数字处截断（如 Toy Story 3）。</summary>
+    public string? MovieTitle { get; } = movieTitle;
+
+    /// <summary>用 ffprobe 或 mkvmerge 从文件内容读到的参数，比文件名识别可靠；未读取时为空。</summary>
+    public MediaTags Probed { get; set; } = MediaTags.Empty;
+
+    /// <summary>用户为此文件单独指定的参数，优先级最高。</summary>
+    public MediaTags Overrides { get; set; } = MediaTags.Empty;
+
+    /// <summary>未勾选的文件不参与处理。</summary>
+    public bool IsChecked { get; set; } = true;
+
+    public NamePreview Preview { get; set; } = NamePreview.Empty;
+
+    /// <summary>有内容时表示目标名与其他文件冲突，执行时会跳过。</summary>
+    public string? Conflict { get; set; }
+
+    /// <summary>目标路径就是当前路径，不需要处理。</summary>
+    public bool IsInPlace { get; set; }
+
+    /// <summary>最近一次处理的结果。</summary>
+    public FileState State { get; set; }
+
+    /// <summary>跳过或失败的原因。</summary>
+    public string? StateMessage { get; set; }
+
+    /// <summary>
+    /// 文件被移动后，用新位置替换列表中的条目。识别结果沿用原文件名的，避免重新解析后预览发生变化。
+    /// </summary>
+    public MediaFile MovedTo(string newPath) => new(newPath, Kind, Parsed, MovieTitle)
+    {
+        ScannedName = ScannedName,
+        Probed = Probed,
+        Overrides = Overrides,
+        IsChecked = IsChecked,
+        Preview = Preview,
+        State = FileState.Done
+    };
+}
+
+/// <param name="RelativePath">相对于输出根目录的目标路径</param>
+/// <param name="MatchedVideo">字幕模式下匹配到的视频</param>
+/// <param name="EpisodeAssumed">没有识别到集数，暂按第 1 集命名</param>
+public sealed record NamePreview(string RelativePath, MediaFile? MatchedVideo = null, bool EpisodeAssumed = false)
+{
+    public static readonly NamePreview Empty = new("");
+
+    public string FileName => System.IO.Path.GetFileName(RelativePath);
+}

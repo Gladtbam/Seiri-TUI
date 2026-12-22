@@ -2,559 +2,356 @@ using FluentAssertions;
 using SeiriTUI.Models;
 using SeiriTUI.Services;
 using SeiriTUI.ViewModels;
+using static SeiriTUI.Tests.TestFiles;
 
 namespace SeiriTUI.Tests;
 
-// 手写一个极为轻量的 Mock 用于规避真实的磁盘 IO (保留向后兼容)
-public class MockFileOperationService : IFileOperationService
+/// <summary>只记录调用、不接触磁盘的文件服务。</summary>
+internal sealed class FakeTransferService : IFileTransferService
 {
-    public List<(MediaFileItem FileItem, string FinalPath, FileOpMode Mode)> TransferRecords { get; } = new();
+    public List<(string Source, string Destination, TransferMode Mode)> Transfers { get; } = [];
 
-    // 如果想要模拟发生跨盘或其他磁盘异常，开启此开关
-    public bool SimulateException { get; set; } = false;
+    /// <summary>对这些源文件名模拟磁盘错误。</summary>
+    public HashSet<string> FailingNames { get; } = [];
 
-    /// <summary>
-    /// 可以设定仅对指定索引的文件抛异常
-    /// </summary>
-    public HashSet<int> FailOnIndex { get; set; } = new();
+    public Action? OnTransfer { get; set; }
 
-    private int _callCount = 0;
-
-    public Task ExecuteTransferAsync(MediaFileItem fileItem, string finalPath, FileOpMode mode)
+    public Task TransferAsync(string source, string destination, TransferMode mode)
     {
-        int currentIndex = _callCount++;
-
-        if (SimulateException || FailOnIndex.Contains(currentIndex))
-        {
-            throw new IOException("Simulated strict IO Error (e.g., cross-drive hardlink)");
-        }
-
-        TransferRecords.Add((fileItem, finalPath, mode));
+        OnTransfer?.Invoke();
+        if (FailingNames.Contains(Path.GetFileName(source))) throw new IOException("模拟的磁盘错误");
+        Transfers.Add((source, destination, mode));
         return Task.CompletedTask;
     }
 }
 
-/// <summary>
-/// ViewModel 状态逻辑及命令绑定测试
-/// </summary>
+internal sealed class FakeProbe(Func<string, CancellationToken, Task<MediaTags?>> read) : IMediaProbe
+{
+    public string ToolName => "fakeprobe";
+    public Task<MediaTags?> ReadAsync(string path, CancellationToken cancellationToken) => read(Path.GetFileName(path), cancellationToken);
+}
+
 public class MainViewModelTests
 {
-    // ==================== 执行范围过滤测试 ====================
+    private readonly FakeTransferService _service = new();
+
+    private MainViewModel Create(params MediaFile[] files)
+    {
+        var viewModel = new MainViewModel(_service) { TargetRoot = "/target" };
+        viewModel.Load(files);
+        return viewModel;
+    }
+
+    private static Task Execute(MainViewModel viewModel, TransferMode mode = TransferMode.Move)
+        => viewModel.ExecuteAsync(viewModel.TryCreatePlan(mode)!);
+
+    // ---------- 预览 ----------
 
     [Fact]
-    public async Task ProcessFiles_ShouldCallMockIO_WithoutHittingRealDisk()
+    public void ChangingAnyParameterUpdatesEveryPreview()
     {
-        // Arrange: 注入我们自制的 Mock 库
-        var mockIo = new MockFileOperationService();
-        var vm = new MainViewModel(mockIo);
+        var viewModel = Create(Parsed("Show 01.mkv"), Parsed("Show 02.mkv"));
+        int refreshed = 0;
+        viewModel.FilesChanged += () => refreshed++;
 
-        // 我们虚构两个文件待处理，并且没有物理路径
-        var fakeItem1 = new MediaFileItem { OriginalFileName = "Video.mkv", TargetFileName = "ParsedVideo.mkv" };
-        var fakeItem2 = new MediaFileItem { OriginalFileName = "Subtitle.ass", TargetFileName = "ParsedSubtitle.ass" };
-        vm.MediaFiles.Add(fakeItem1);
-        vm.MediaFiles.Add(fakeItem2);
-
-        // 设置合法的输出目录 (规避拦截检查)
-        vm.TargetRootPath = "/fake/target/dir";
-
-        // Act: 模拟我们在界面上点击了"执行重命名(移动)"
-        await vm.ProcessMoveCommand.ExecuteAsync(null);
-
-        // Assert: 验证是否干净利落地把请求甩给了底层 IO 服务
-        mockIo.TransferRecords.Should().HaveCount(2);
-
-        // 校验底层拿到的请求对不对
-        mockIo.TransferRecords[0].FileItem.Should().BeSameAs(fakeItem1);
-        mockIo.TransferRecords[0].Mode.Should().Be(FileOpMode.Move);
-
-        // 校验文件自身的状态属性是否正确刷新为已处理和无错误
-        fakeItem1.IsProcessed.Should().BeTrue();
-        fakeItem1.HasError.Should().BeFalse();
+        viewModel.GlobalTags = new MediaTags { ShowName = "New", Season = 2 };
+        viewModel.Files.Select(file => file.Preview.FileName).Should().Equal("New - S02E01.mkv", "New - S02E02.mkv");
+        viewModel.StartEpisode = 13;
+        viewModel.Files.Select(file => file.Preview.FileName).Should().Equal("New - S02E13.mkv", "New - S02E14.mkv");
+        viewModel.UseSeasonFolder = true;
+        viewModel.Files[0].Preview.RelativePath.Should().Be(Path.Combine("Season 02", "New - S02E13.mkv"));
+        viewModel.SetOverrides(viewModel.Files[0], new MediaTags { ShowName = "Only This" });
+        viewModel.Files.Select(file => file.Preview.FileName).Should().Equal("Only This - S02E13.mkv", "New - S02E14.mkv");
+        refreshed.Should().Be(4);
     }
 
     [Fact]
-    public async Task ProcessFiles_ShouldNotCrashApplication_WhenSingleFileThrowsException()
+    public void DuplicateTargetsAreMarkedUntilResolved()
     {
-        // Arrange
-        var mockIo = new MockFileOperationService { SimulateException = true }; // 开启模拟异常模式
-        var vm = new MainViewModel(mockIo);
+        var viewModel = Create(Parsed("[G] Show [NCOP].mkv"), Parsed("[G] Show [NCED].mkv"));
+        viewModel.Files.Should().OnlyContain(file => file.Conflict != null);
 
-        var badItem = new MediaFileItem { OriginalFileName = "CorruptedFile.mp4", TargetFileName = "Output.mp4" };
-        vm.MediaFiles.Add(badItem);
-        vm.TargetRootPath = "D:/mock/dir";
+        viewModel.SetOverrides(viewModel.Files[1], new MediaTags { Season = 0, Episode = 2 });
+        viewModel.Files.Should().OnlyContain(file => file.Conflict == null);
 
-        // Act
-        // 如果 ViewModel 里的 try-catch 失效，这里会直接抛出异常导致进程崩溃 (测试失败)
-        await vm.ProcessHardLinkCommand.ExecuteAsync(null);
-
-        // Assert: 虽然遭遇异常，但因为捕获了所以不会崩，而会在实体上标记带有 Error
-        badItem.HasError.Should().BeTrue();
-        badItem.StatusMessage.Should().Contain("Simulated strict IO Error");
-
-        // 这个文件处理失败了，状态不能被标记作"成功已处理"
-        badItem.IsProcessed.Should().BeFalse();
-    }
-
-    /// <summary>
-    /// 全量执行断言 + 勾选过滤断言
-    /// </summary>
-    [Fact]
-    public async Task ProcessFiles_ShouldRespectSelectionMode_WhenSelectionModeIsEnabled()
-    {
-        // Arrange
-        var mockIo = new MockFileOperationService();
-        var vm = new MainViewModel(mockIo);
-
-        var selectedItem = new MediaFileItem { OriginalFileName = "1.mkv", TargetFileName = "out1.mkv", IsSelected = true };
-        var unselectedItem = new MediaFileItem { OriginalFileName = "2.mkv", TargetFileName = "out2.mkv", IsSelected = false };
-
-        vm.MediaFiles.Add(selectedItem);
-        vm.MediaFiles.Add(unselectedItem);
-        vm.TargetRootPath = "/fake/";
-
-        // Act - 1. SelectionModeEnabled = false (应全部执行)
-        vm.SelectionModeEnabled = false;
-        await vm.ProcessMoveCommand.ExecuteAsync(null);
-        mockIo.TransferRecords.Should().HaveCount(2, "SelectionMode 关闭时，所有文件应全部被处理");
-
-        // Act - 2. SelectionModeEnabled = true (应仅执行已选项)
-        mockIo.TransferRecords.Clear();
-        selectedItem.IsProcessed = false;
-        unselectedItem.IsProcessed = false;
-
-        vm.SelectionModeEnabled = true;
-        await vm.ProcessMoveCommand.ExecuteAsync(null);
-
-        // Assert: 只有 1 项应该被处理，未选中的项触发次数为 0
-        mockIo.TransferRecords.Should().ContainSingle();
-        mockIo.TransferRecords[0].FileItem.OriginalFileName.Should().Be("1.mkv");
+        viewModel.SetOverrides(viewModel.Files[1], MediaTags.Empty);
+        viewModel.SetChecked(viewModel.Files[1], false);
+        viewModel.Files.Should().OnlyContain(file => file.Conflict == null, "未勾选的文件不参与处理，也就不冲突");
     }
 
     [Fact]
-    public void SelectAll_ShouldMarkAllItemsAsSelected()
+    public void SubtitleModeShowsOnlySubtitlesAndKeepsASelection()
     {
-        var mockIo = new MockFileOperationService();
-        var vm = new MainViewModel(mockIo);
-        vm.MediaFiles.Add(new MediaFileItem { OriginalFileName = "a.mkv", IsSelected = false });
-        vm.MediaFiles.Add(new MediaFileItem { OriginalFileName = "b.mkv", IsSelected = false });
-        vm.MediaFiles.Add(new MediaFileItem { OriginalFileName = "c.mkv", IsSelected = true });
+        var viewModel = Create(Parsed("Show 01.mkv"), Parsed("Show 01.sc.ass"), Parsed("Show 01.mka"));
+        viewModel.SelectedFile.Should().BeSameAs(viewModel.Files[0]);
 
-        vm.SelectAll();
+        viewModel.Mode = WorkMode.Subtitle;
+        viewModel.VisibleFiles.Should().Equal(viewModel.Files[1]);
+        viewModel.SelectedFile.Should().BeSameAs(viewModel.Files[1]);
 
-        vm.MediaFiles.Should().OnlyContain(item => item.IsSelected);
+        viewModel.Mode = WorkMode.Series;
+        viewModel.VisibleFiles.Should().Equal(viewModel.Files);
+        viewModel.SelectedFile.Should().BeSameAs(viewModel.Files[1], "切换模式不应丢失选择");
+    }
+
+    // ---------- 勾选 ----------
+
+    [Fact]
+    public void BulkChecksAffectOnlyVisibleFiles()
+    {
+        var viewModel = Create(Parsed("Show 01.mkv"), Parsed("Show 01.sc.ass"), Parsed("Show 01.tc.ass"));
+        viewModel.Mode = WorkMode.Subtitle;
+
+        viewModel.UncheckAll();
+        viewModel.Files.Select(file => file.IsChecked).Should().Equal(true, false, false);
+        viewModel.SetChecked(viewModel.Files[1], true);
+        viewModel.InvertChecked();
+        viewModel.Files.Select(file => file.IsChecked).Should().Equal(true, false, true);
+        viewModel.CheckAll();
+        viewModel.Files.Should().OnlyContain(file => file.IsChecked);
+    }
+
+    // ---------- 执行 ----------
+
+    [Fact]
+    public async Task ProcessesOnlyCheckedFiles()
+    {
+        var viewModel = Create(Parsed("Show 01.mkv"), Parsed("Show 02.mkv"));
+        viewModel.SetChecked(viewModel.Files[0], false);
+
+        await Execute(viewModel, TransferMode.HardLink);
+
+        _service.Transfers.Should().ContainSingle();
+        Path.GetFileName(_service.Transfers[0].Source).Should().Be("Show 02.mkv");
+        _service.Transfers[0].Destination.Should().Be(Path.GetFullPath("/target/Show - S01E02.mkv"));
+        _service.Transfers[0].Mode.Should().Be(TransferMode.HardLink);
     }
 
     [Fact]
-    public void DeselectAll_ShouldUnmarkAllItems()
+    public async Task SubtitleModeDoesNotTouchVideosOrAudio()
     {
-        var mockIo = new MockFileOperationService();
-        var vm = new MainViewModel(mockIo);
-        vm.MediaFiles.Add(new MediaFileItem { OriginalFileName = "a.mkv", IsSelected = true });
-        vm.MediaFiles.Add(new MediaFileItem { OriginalFileName = "b.mkv", IsSelected = true });
+        var viewModel = Create(Parsed("Video 01.mkv"), Parsed("Sub 01.sc.ass"), Parsed("Video 01.mka"));
+        viewModel.Mode = WorkMode.Subtitle;
 
-        vm.DeselectAll();
+        await Execute(viewModel);
 
-        vm.MediaFiles.Should().OnlyContain(item => !item.IsSelected);
-    }
-
-    [Fact]
-    public void InvertSelection_ShouldToggleEachItem()
-    {
-        var mockIo = new MockFileOperationService();
-        var vm = new MainViewModel(mockIo);
-        vm.MediaFiles.Add(new MediaFileItem { OriginalFileName = "a.mkv", IsSelected = true });
-        vm.MediaFiles.Add(new MediaFileItem { OriginalFileName = "b.mkv", IsSelected = false });
-        vm.MediaFiles.Add(new MediaFileItem { OriginalFileName = "c.mkv", IsSelected = true });
-
-        vm.InvertSelection();
-
-        vm.MediaFiles[0].IsSelected.Should().BeFalse();
-        vm.MediaFiles[1].IsSelected.Should().BeTrue();
-        vm.MediaFiles[2].IsSelected.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task SubtitleMatchingMode_ShouldOnlyProcessSubtitles_NotVideoFiles()
-    {
-        // Arrange
-        var mockIo = new MockFileOperationService();
-        var vm = new MainViewModel(mockIo);
-
-        var videoItem = new MediaFileItem
-        {
-            OriginalFileName = "Show.S01E01.1080p.mkv",
-            Extension = ".mkv",
-            FileType = MediaFileType.Video,
-            Season = 1,
-            Episode = 1
-        };
-        var subtitleItem = new MediaFileItem
-        {
-            OriginalFileName = "[SubGroup] Show 01.ass",
-            Extension = ".ass",
-            FileType = MediaFileType.Subtitle,
-            Season = 1,
-            Episode = 1,
-            ReleaseGroup = "SubGroup",
-            Language = "zh-Hans"
-        };
-
-        vm.MediaFiles.Add(videoItem);
-        vm.MediaFiles.Add(subtitleItem);
-        vm.TargetRootPath = "/fake/target";
-
-        // Act - 字幕匹配模式
-        vm.SubtitleMatchingMode = true;
-        await vm.ProcessMoveCommand.ExecuteAsync(null);
-
-        // Assert: 视频文件保持原始名称，不被修改
-        videoItem.TargetFileName.Should().Be("Show.S01E01.1080p.mkv");
-        videoItem.IsProcessed.Should().BeFalse();
-
-        // Assert: 只有字幕文件被处理，且基于视频原始名构建
-        mockIo.TransferRecords.Should().HaveCount(1);
-        mockIo.TransferRecords[0].FileItem.Should().BeSameAs(subtitleItem);
-        subtitleItem.IsProcessed.Should().BeTrue();
-        // 字幕目标名应基于视频原名：Show.S01E01.1080p.SubGroup.zh-Hans.ass
-        subtitleItem.TargetFileName.Should().Be("Show.S01E01.1080p.SubGroup.zh-Hans.ass");
-    }
-
-    // ==================== 优先级与覆盖机制测试 ====================
-
-    /// <summary>
-    /// 必须项与可选项组装断言 (核心要求) - 全量数据
-    /// </summary>
-    [Fact]
-    public void RecalculateTargetFileName_ShouldAssembleCorrectly_WithFullData()
-    {
-        var mockIo = new MockFileOperationService();
-        var vm = new MainViewModel(mockIo);
-
-        var item = new MediaFileItem
-        {
-            ParsedShowName = "ShowName",
-            Season = 1,
-            Episode = 1,
-            Quality = "BDRip",
-            Resolution = "1080p",
-            AudioCodec = "AAC",
-            AudioChannel = "2.0",
-            VideoCodec = "x265",
-            BitDepth = "10bit",
-            ReleaseGroup = "ReleaseGroup",
-            Extension = ".mkv"
-        };
-
-        vm.RecalculateTargetFileName(item);
-
-        item.TargetFileName.Should().Be("ShowName - S01E01 - [BDRip-1080p][AAC 2.0][x265 10bit]-ReleaseGroup.mkv");
-    }
-
-    /// <summary>
-    /// 必须项与可选项组装断言 (核心要求) - 块级缺失
-    /// </summary>
-    [Fact]
-    public void RecalculateTargetFileName_ShouldOmitBlocks_WhenDataMissing()
-    {
-        var mockIo = new MockFileOperationService();
-        var vm = new MainViewModel(mockIo);
-
-        var item = new MediaFileItem
-        {
-            ParsedShowName = "ShowName",
-            Season = 1,
-            Episode = 1,
-            Quality = "BDRip",
-            Resolution = "1080p",
-            VideoCodec = "x265",
-            BitDepth = "10bit",
-            Extension = ".mkv"
-            // Missing AudioCodec, AudioChannel, ReleaseGroup
-        };
-
-        vm.RecalculateTargetFileName(item);
-
-        // 音频组和发布组缺失时，不应出现多余空格或空括号
-        item.TargetFileName.Should().Be("ShowName - S01E01 - [BDRip-1080p][x265 10bit].mkv");
-    }
-
-    /// <summary>
-    /// 属性优先级断言：独立参数 > 全局参数 > 正则提取
-    /// </summary>
-    [Fact]
-    public void RecalculateTargetFileName_ShouldRespectPriority_Independent_Global_Parsed()
-    {
-        var vm = new MainViewModel(new MockFileOperationService());
-        vm.GlobalSeason = 2; // Global
-        vm.GlobalShowName = "GlobalShow"; // Global
-
-        var item = new MediaFileItem
-        {
-            ParsedShowName = "ParsedShow",
-            Season = 1, // Independent
-            Episode = 5,
-            Extension = ".mkv"
-        };
-
-        vm.RecalculateTargetFileName(item);
-
-        // ShowName uses Global (higher priority than Parsed), Season uses Independent (highest priority)
-        item.TargetFileName.Should().StartWith("GlobalShow - S01E05");
-
-        // Remove Independent Season -> Should fallback to Global
-        item.Season = null;
-        vm.RecalculateTargetFileName(item);
-        item.TargetFileName.Should().StartWith("GlobalShow - S02E05");
-    }
-
-    /// <summary>
-    /// 起始集自增覆盖测试
-    /// </summary>
-    [Fact]
-    public void ProcessCommand_ShouldIncrementEpisodes_WhenStartEpisodeIsSet()
-    {
-        var vm = new MainViewModel(new MockFileOperationService());
-        vm.StartEpisode = 10;
-
-        var item1 = new MediaFileItem { OriginalFileName = "E01.mkv", Extension = ".mkv" };
-        var item2 = new MediaFileItem { OriginalFileName = "E01.ass", Extension = ".ass" }; // Same group
-        var item3 = new MediaFileItem { OriginalFileName = "E02.mkv", Extension = ".mkv" }; // Different group
-        var item4 = new MediaFileItem { OriginalFileName = "Random.mkv", Extension = ".mkv" }; // Third group
-
-        vm.MediaFiles.Add(item1);
-        vm.MediaFiles.Add(item2);
-        vm.MediaFiles.Add(item3);
-        vm.MediaFiles.Add(item4);
-
-        vm.RecalculateTargetFileName(item1);
-        vm.RecalculateTargetFileName(item2);
-        vm.RecalculateTargetFileName(item3);
-        vm.RecalculateTargetFileName(item4);
-
-        // item1 and item2: 1st group -> 10
-        item1.TargetFileName.Should().Contain("E10");
-        item2.TargetFileName.Should().Contain("E10");
-        // item3: 2nd group -> 11
-        item3.TargetFileName.Should().Contain("E11");
-        // item4: 3rd group -> 12
-        item4.TargetFileName.Should().Contain("E12");
-    }
-
-    /// <summary>
-    /// 全局剧集名称修改为空后回退到正则解析的备用名称
-    /// </summary>
-    [Fact]
-    public void RegressGlobalShowName_ShouldFallbackToParsedShowName()
-    {
-        var vm = new MainViewModel(new MockFileOperationService());
-        var item = new MediaFileItem { ParsedShowName = "Parsed", Episode = 1, Extension = ".mkv" };
-
-        vm.GlobalShowName = "Global";
-        vm.RecalculateTargetFileName(item);
-        item.TargetFileName.Should().StartWith("Global");
-
-        // Remove Global ShowName
-        vm.GlobalShowName = "";
-        vm.RecalculateTargetFileName(item);
-        // Should fallback to Parsed Show Name
-        item.TargetFileName.Should().StartWith("Parsed");
-    }
-
-    /// <summary>
-    /// 外挂字幕/音频绑定测试：重命名预览时外挂文件继承视频基础名且正确加上语言后缀
-    /// </summary>
-    [Fact]
-    public void RecalculateTargetFileName_ShouldAddLanguageSuffixToSubtitles()
-    {
-        var vm = new MainViewModel(new MockFileOperationService());
-        vm.DefaultSubtitleLanguage = "zh-CN";
-
-        var subItem = new MediaFileItem
-        {
-            ParsedShowName = "Show",
-            Episode = 1,
-            Language = "zh-Hans",
-            Extension = ".ass",
-            FileType = MediaFileType.Subtitle
-        };
-        var subItemNoLang = new MediaFileItem
-        {
-            ParsedShowName = "Show",
-            Episode = 1,
-            Extension = ".srt",
-            FileType = MediaFileType.Subtitle
-        };
-        var videoItem = new MediaFileItem
-        {
-            ParsedShowName = "Show",
-            Episode = 1,
-            Language = "zh-Hans",
-            Extension = ".mkv",
-            FileType = MediaFileType.Video
-        };
-
-        vm.RecalculateTargetFileName(subItem);
-        vm.RecalculateTargetFileName(subItemNoLang);
-        vm.RecalculateTargetFileName(videoItem);
-
-        // Subtitle with parsed lang
-        subItem.TargetFileName.Should().EndWith(".zh-Hans.ass");
-
-        // Subtitle without parsed lang -> Use DefaultSubtitleLanguage
-        subItemNoLang.TargetFileName.Should().EndWith(".zh-CN.srt");
-
-        // Video file -> Never append language suffix
-        videoItem.TargetFileName.Should().EndWith("E01.mkv");
-    }
-
-    // ==================== 命令执行与边界输入测试 ====================
-
-    /// <summary>
-    /// AutoCreateSeasonFolder 启用时目标路径包含 Season 文件夹
-    /// </summary>
-    [Fact]
-    public void RecalculateTargetFileName_ShouldIncludeSeasonFolder_WhenAutoCreateEnabled()
-    {
-        var vm = new MainViewModel(new MockFileOperationService());
-        vm.AutoCreateSeasonFolder = true;
-        vm.GlobalSeason = 2;
-
-        var item = new MediaFileItem { ParsedShowName = "Show", Episode = 1, Extension = ".mkv" };
-        vm.RecalculateTargetFileName(item);
-
-        item.TargetFileName.Should().StartWith("Season 02");
-        item.TargetFileName.Should().Contain("Show - S02E01");
-    }
-
-    [Fact]
-    public void RecalculateTargetFileName_ShouldUseGlobalProperties_WhenItemPropertiesAreMissing()
-    {
-        var vm = new MainViewModel(new MockFileOperationService());
-        vm.GlobalVideoCodec = "x265";
-        vm.GlobalBitDepth = "10bit";
-        vm.GlobalAudioCodec = "FLAC";
-        vm.GlobalAudioChannel = "5.1";
-        vm.GlobalReleaseGroup = "GlobalGroup";
-
-        var item = new MediaFileItem { ParsedShowName = "Show", Season = 1, Episode = 1, Extension = ".mkv" };
-        vm.RecalculateTargetFileName(item);
-
-        item.TargetFileName.Should().Be("Show - S01E01 - [FLAC 5.1][x265 10bit]-GlobalGroup.mkv");
-
-        // Overriding with independent properties should take precedence
-        item.VideoCodec = "x264";
-        item.ReleaseGroup = "LocalGroup";
-        vm.RecalculateTargetFileName(item);
-
-        item.TargetFileName.Should().Be("Show - S01E01 - [FLAC 5.1][x264 10bit]-LocalGroup.mkv");
+        _service.Transfers.Should().ContainSingle().Which.Destination.Should().Be(Path.GetFullPath("/target/Video 01.zh-Hans.ass"));
     }
 
     [Theory]
-    [InlineData("AAC", "2.0")]
-    [InlineData("FLAC", "2.0")]
-    [InlineData("AC-3", "5.1")]
-    [InlineData("TrueHD", "7.1")]
-    [InlineData("UnknownCodec", null)]
-    public void GetDefaultChannelForCodec_ShouldReturnCorrectChannel(string codec, string? expectedChannel)
+    [InlineData(TransferMode.Move)]
+    [InlineData(TransferMode.HardLink)]
+    public async Task OneFailureDoesNotStopTheBatch(TransferMode mode)
     {
-        var result = MainViewModel.GetDefaultChannelForCodec(codec);
-        result.Should().Be(expectedChannel);
+        var viewModel = Create([.. Enumerable.Range(1, 5).Select(i => Parsed($"Show 0{i}.mkv"))]);
+        _service.FailingNames.UnionWith(["Show 02.mkv", "Show 04.mkv"]);
+
+        await Execute(viewModel, mode);
+
+        _service.Transfers.Should().HaveCount(3);
+        viewModel.Files.Select(file => file.State).Should().Equal(FileState.Done, FileState.Failed, FileState.Done, FileState.Failed, FileState.Done);
+        viewModel.Files[1].StateMessage.Should().Be("模拟的磁盘错误");
+        viewModel.Status.Level.Should().Be(StatusLevel.Error);
+        viewModel.Status.Text.Should().Contain("成功 3").And.Contain("失败 2");
+        viewModel.IsTransferring.Should().BeFalse();
     }
 
-    // ==================== 多集识别与生成测试 ====================
-
-    /// <summary>
-    /// 多集文件应生成 S01E01-E03 格式的目标文件名
-    /// </summary>
+    /// <summary>旧版在这里会静默覆盖，最后只剩一个文件，却报告全部成功。</summary>
     [Fact]
-    public void RecalculateTargetFileName_ShouldGenerateMultiEpisodeFormat()
+    public async Task ConflictingFilesAreSkippedAndReported()
     {
-        var vm = new MainViewModel(new MockFileOperationService());
+        var viewModel = Create(Parsed("[G] Show [NCOP].mkv"), Parsed("[G] Show [NCED].mkv"), Parsed("[G] Show [02].mkv"));
 
-        var item = new MediaFileItem
-        {
-            ParsedShowName = "ShowName",
-            ParsedEpisode = 1,
-            ParsedEpisodeEnd = 3,
-            Extension = ".mkv"
-        };
+        await Execute(viewModel);
 
-        vm.RecalculateTargetFileName(item);
-
-        item.TargetFileName.Should().Contain("S01E01-E03");
+        _service.Transfers.Should().ContainSingle();
+        viewModel.Files.Select(file => file.State).Should().Equal(FileState.Skipped, FileState.Skipped, FileState.Done);
+        viewModel.Status.Level.Should().Be(StatusLevel.Warning);
+        viewModel.Status.Text.Should().Contain("成功 1").And.Contain("跳过 2");
     }
 
-    /// <summary>
-    /// 独立参数的多集覆盖应正确生效
-    /// </summary>
     [Fact]
-    public void RecalculateTargetFileName_ShouldSupportIndependentMultiEpisodeOverride()
+    public async Task MovedFileKeepsItsNameTagsAndPreviewInTheList()
     {
-        var vm = new MainViewModel(new MockFileOperationService());
+        var viewModel = Create(Parsed("[G] Show [01][1080p].mkv"), Parsed("[G] Show [01][1080p].sc.ass"));
+        viewModel.Files[0].Probed = new MediaTags { AudioCodec = "FLAC" };
+        viewModel.CheckAll();
+        string[] previews = [.. viewModel.Files.Select(file => file.Preview.RelativePath)];
 
-        var item = new MediaFileItem
-        {
-            ParsedShowName = "ShowName",
-            ParsedEpisode = 1,
-            Episode = 5,
-            EpisodeEnd = 8,
-            Extension = ".mkv"
-        };
+        await Execute(viewModel);
 
-        vm.RecalculateTargetFileName(item);
+        viewModel.Files.Select(file => file.Name).Should().Equal(previews);
+        viewModel.Files.Select(file => file.Preview.RelativePath).Should().Equal(previews);
+        viewModel.Files.Should().OnlyContain(file => file.State == FileState.Done);
+        viewModel.SelectedFile.Should().BeSameAs(viewModel.Files[0]);
 
-        item.TargetFileName.Should().Contain("S01E05-E08");
+        await Execute(viewModel);
+        _service.Transfers.Should().HaveCount(2, "已经移动过的文件不应再次处理");
     }
 
-    /// <summary>
-    /// 起始集应保持多集文件的集数跨度 (offset 整体平移)
-    /// </summary>
+    /// <summary>视频留在原处、字幕已改名后，两者的文件名不再相同，但仍应视为同一组。</summary>
     [Fact]
-    public void RecalculateTargetFileName_ShouldPreserveMultiEpisodeSpan_WhenStartEpisodeIsSet()
+    public async Task MovedSubtitleKeepsTagsReadFromAVideoThatStayedBehind()
     {
-        var vm = new MainViewModel(new MockFileOperationService());
-        vm.StartEpisode = 10;
+        var viewModel = Create(Parsed("[G] Show [01][1080p].mkv"), Parsed("[G] Show [01][1080p].sc.ass"));
+        viewModel.Files[0].Probed = new MediaTags { AudioCodec = "FLAC" };
+        viewModel.SetChecked(viewModel.Files[0], false);
 
-        var item = new MediaFileItem
-        {
-            OriginalFileName = "Show E01-E03.mkv",
-            ParsedShowName = "ShowName",
-            ParsedEpisode = 1,
-            ParsedEpisodeEnd = 3,
-            Extension = ".mkv"
-        };
-        vm.MediaFiles.Add(item);
+        await Execute(viewModel);
 
-        vm.RecalculateTargetFileName(item);
-
-        // 原始 1-3 (跨度 2), 起始集 10, 应变为 10-12
-        item.TargetFileName.Should().Contain("S01E10-E12");
+        viewModel.Files[1].Name.Should().Be("Show - S01E01 - [1080p][FLAC]-G.zh-Hans.ass");
+        viewModel.Files[1].Preview.FileName.Should().Be(viewModel.Files[1].Name);
+        viewModel.Files[1].State.Should().Be(FileState.Done);
     }
 
-    /// <summary>
-    /// 多集文件全量数据的完整文件名组装
-    /// </summary>
     [Fact]
-    public void RecalculateTargetFileName_ShouldAssembleCorrectly_WithMultiEpisodeFullData()
+    public async Task ChangingAParameterClearsTheOldResult()
     {
-        var vm = new MainViewModel(new MockFileOperationService());
+        var viewModel = Create(Parsed("Show 01.mkv"));
+        await Execute(viewModel, TransferMode.Copy);
+        viewModel.Files[0].State.Should().Be(FileState.Done);
 
-        var item = new MediaFileItem
+        viewModel.GlobalTags = new MediaTags { Season = 3 };
+        viewModel.Files[0].State.Should().Be(FileState.Pending);
+    }
+
+    [Fact]
+    public async Task CancellingStopsAfterTheCurrentFile()
+    {
+        var viewModel = Create(Parsed("Show 01.mkv"), Parsed("Show 02.mkv"), Parsed("Show 03.mkv"));
+        _service.OnTransfer = viewModel.Cancel;
+
+        await Execute(viewModel);
+
+        _service.Transfers.Should().ContainSingle();
+        viewModel.Status.Text.Should().Contain("已停止").And.Contain("未处理 2");
+    }
+
+    /// <summary>界面每轮循环只能处理一次回调，逐个文件等待界面会让大批量改名非常慢。</summary>
+    [Fact]
+    public async Task LargeBatchesDoNotWaitForTheInterface()
+    {
+        var viewModel = Create([.. Enumerable.Range(1, 500).Select(i => Parsed($"Show E{i}.mkv"))]);
+        int refreshed = 0;
+        viewModel.FilesChanged += () => refreshed++;
+
+        await Execute(viewModel);
+
+        _service.Transfers.Should().HaveCount(500);
+        viewModel.Files.Should().OnlyContain(file => file.State == FileState.Done);
+        refreshed.Should().BeLessThan(50);
+    }
+
+    [Fact]
+    public void RefusesToPlanWithoutFilesOrTarget()
+    {
+        Create().TryCreatePlan(TransferMode.Move).Should().BeNull();
+
+        var viewModel = Create(Parsed("Show 01.mkv"));
+        viewModel.UncheckAll();
+        viewModel.TryCreatePlan(TransferMode.Move).Should().BeNull();
+        viewModel.CheckAll();
+        viewModel.TargetRoot = " ";
+        viewModel.TryCreatePlan(TransferMode.Move).Should().BeNull();
+        viewModel.Status.Level.Should().Be(StatusLevel.Warning);
+    }
+
+    // ---------- 扫描 ----------
+
+    [Fact]
+    public void TargetFollowsSourceUntilTheUserChangesIt()
+    {
+        using var first = new TemporaryDirectory();
+        using var second = new TemporaryDirectory();
+        var viewModel = new MainViewModel(_service) { SourceDirectory = first.FullName };
+        viewModel.Scan();
+        viewModel.TargetRoot.Should().Be(first.FullName);
+
+        viewModel.TargetRoot = "/elsewhere";
+        viewModel.SourceDirectory = second.FullName;
+        viewModel.Scan();
+        viewModel.TargetRoot.Should().Be("/elsewhere");
+    }
+
+    [Fact]
+    public void UnreadableDirectoryClearsTheListAndReportsAnError()
+    {
+        var viewModel = Create(Parsed("Show 01.mkv"));
+        viewModel.SourceDirectory = Path.Combine(Path.GetTempPath(), $"seiri-missing-{Guid.NewGuid()}");
+
+        viewModel.Scan();
+
+        viewModel.Files.Should().BeEmpty();
+        viewModel.SelectedFile.Should().BeNull();
+        viewModel.Status.Level.Should().Be(StatusLevel.Error);
+    }
+
+    // ---------- 媒体信息 ----------
+
+    [Fact]
+    public async Task ProbedTagsReplaceTheOnesInTheFileName()
+    {
+        using var directory = new TemporaryDirectory();
+        foreach (string name in new[] { "Show 01 [720p x264].mkv", "Show 02 [720p x264].mkv", "Show 02 [720p x264].sc.ass" }) directory.Write(name);
+        // 第 2 集读取失败，退回文件名识别。
+        var probe = new FakeProbe((name, _) => Task.FromResult(name.Contains("01") ? new MediaTags { Resolution = "1080p", VideoCodec = "x265" } : null));
+        var viewModel = new MainViewModel(_service, probe) { SourceDirectory = directory.FullName };
+
+        viewModel.Scan();
+        await viewModel.ProbeTask;
+
+        viewModel.Files.Select(file => file.Preview.FileName).Should().BeEquivalentTo(
+            ["Show - S01E01 - [1080p][x265].mkv", "Show - S01E02 - [720p][x264].mkv", "Show - S01E02 - [720p][x264].zh-Hans.ass"]);
+        viewModel.IsProbing.Should().BeFalse();
+        viewModel.Status.Text.Should().Contain("1 个无法读取");
+    }
+
+    [Fact]
+    public async Task ExecutionWaitsForProbingAndCancellingFallsBackToFileNames()
+    {
+        using var directory = new TemporaryDirectory();
+        directory.Write("Show 01 [720p].mkv");
+        directory.Write("Show 02 [720p].mkv");
+        var probe = new FakeProbe(async (name, token) =>
         {
-            ParsedShowName = "ShowName",
-            Season = 1,
-            Episode = 1,
-            EpisodeEnd = 3,
-            Quality = "BDRip",
-            Resolution = "1080p",
-            VideoCodec = "x265",
-            BitDepth = "10bit",
-            ReleaseGroup = "RG",
-            Extension = ".mkv"
-        };
+            if (name.Contains("02")) await Task.Delay(Timeout.Infinite, token);
+            return new MediaTags { Resolution = "1080p" };
+        });
+        var viewModel = new MainViewModel(_service, probe) { SourceDirectory = directory.FullName };
 
-        vm.RecalculateTargetFileName(item);
+        viewModel.Scan();
+        viewModel.IsProbing.Should().BeTrue();
+        viewModel.TryCreatePlan(TransferMode.Move).Should().BeNull("名称还会变化");
+        viewModel.Cancel();
+        await viewModel.ProbeTask;
 
-        item.TargetFileName.Should().Be("ShowName - S01E01-E03 - [BDRip-1080p][x265 10bit]-RG.mkv");
+        viewModel.IsProbing.Should().BeFalse();
+        viewModel.Files.Select(file => file.Preview.FileName).Should().Equal("Show - S01E01 - [720p].mkv", "Show - S01E02 - [720p].mkv");
+        viewModel.TryCreatePlan(TransferMode.Move).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task RescanningReplacesTheRunningProbe()
+    {
+        using var first = new TemporaryDirectory();
+        using var second = new TemporaryDirectory();
+        first.Write("Old 01.mkv");
+        second.Write("New 01.mkv");
+        var probe = new FakeProbe(async (name, token) =>
+        {
+            if (name.StartsWith("Old")) await Task.Delay(Timeout.Infinite, token);
+            return new MediaTags { Resolution = "1080p" };
+        });
+        var viewModel = new MainViewModel(_service, probe) { SourceDirectory = first.FullName };
+        viewModel.Scan();
+        var abandoned = viewModel.ProbeTask;
+
+        viewModel.SourceDirectory = second.FullName;
+        viewModel.Scan();
+        await Task.WhenAll(abandoned, viewModel.ProbeTask);
+
+        viewModel.Files.Should().ContainSingle().Which.Preview.FileName.Should().Be("New - S01E01 - [1080p].mkv");
+        viewModel.IsProbing.Should().BeFalse();
+        viewModel.Status.Level.Should().Be(StatusLevel.Success);
     }
 }

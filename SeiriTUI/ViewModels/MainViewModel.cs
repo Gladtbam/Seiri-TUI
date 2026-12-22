@@ -1,543 +1,405 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 using SeiriTUI.Models;
 using SeiriTUI.Services;
-using System.Collections.ObjectModel;
+using System.Collections.Concurrent;
 
 namespace SeiriTUI.ViewModels;
 
 /// <summary>
-/// 全局视图模型，负责全局参数绑定，列表状态维护及所有业务功能执行。
-/// 严格满足 MVVM 的单向数据流原则与解耦。
+/// 界面状态与业务流程。参数的任何变化都会重新计算整个列表的预览，然后触发 <see cref="FilesChanged"/>。
 /// </summary>
-public partial class MainViewModel : ObservableObject
+public sealed partial class MainViewModel : ObservableObject
 {
-    private readonly RegexParsingService _parsingService;
-    private readonly IFileOperationService _fileOpsService;
+    private const int ProbeWorkers = 4;
 
-    public MainViewModel(IFileOperationService fileOpsService)
+    /// <summary>
+    /// 后台处理期间刷新界面的间隔。逐个文件刷新时，每个文件都要等主循环转一圈，几百个文件的改名会慢上百倍。
+    /// </summary>
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(200);
+
+    private readonly IFileTransferService _transferService;
+    private readonly IMediaProbe? _probe;
+    private readonly List<MediaFile> _files = [];
+    private string _lastSource;
+    private CancellationTokenSource? _probeCancellation;
+    private CancellationTokenSource? _transferCancellation;
+
+    /// <param name="probe">读取媒体信息的工具；系统未安装时为 null，仅按文件名识别</param>
+    public MainViewModel(IFileTransferService transferService, IMediaProbe? probe = null)
     {
-        _parsingService = new RegexParsingService();
-        _fileOpsService = fileOpsService;
-
-        // 绑定集合数据，便于 Terminal.Gui 以后对接
-        MediaFiles = new ObservableCollection<MediaFileItem>();
+        _transferService = transferService;
+        _probe = probe;
+        _lastSource = SourceDirectory;
     }
 
-    // ================== 全局参数区 (顶部控制区域绑定的属性) ==================
+    /// <summary>文件列表、预览、勾选或处理状态发生变化。</summary>
+    public event Action? FilesChanged;
+
+    // ---------- 参数 ----------
 
     [ObservableProperty]
-    private int _globalSeason = 1;
+    public partial WorkMode Mode { get; set; }
 
     [ObservableProperty]
-    private int? _startEpisode;
+    public partial MediaTags GlobalTags { get; set; } = MediaTags.Empty;
 
     [ObservableProperty]
-    private string _defaultSubtitleLanguage = string.Empty;
+    public partial int? StartEpisode { get; set; }
 
     [ObservableProperty]
-    private string _targetRootPath = string.Empty;
+    public partial bool UseSeasonFolder { get; set; }
 
     [ObservableProperty]
-    private string _globalShowName = string.Empty;
+    public partial string SourceDirectory { get; set; } = Directory.GetCurrentDirectory();
 
     [ObservableProperty]
-    private string _globalResolution = string.Empty;
+    public partial string TargetRoot { get; set; } = Directory.GetCurrentDirectory();
+
+    partial void OnModeChanged(WorkMode value) => UpdatePreviews();
+    partial void OnGlobalTagsChanged(MediaTags value) => UpdatePreviews();
+    partial void OnStartEpisodeChanged(int? value) => UpdatePreviews();
+    partial void OnUseSeasonFolderChanged(bool value) => UpdatePreviews();
+    partial void OnTargetRootChanged(string value) => UpdatePreviews();
+
+    // ---------- 状态 ----------
 
     [ObservableProperty]
-    private string _globalQuality = string.Empty;
+    public partial MediaFile? SelectedFile { get; set; }
 
     [ObservableProperty]
-    private string _globalVideoCodec = string.Empty;
+    public partial StatusMessage Status { get; set; } = new("按 F5 扫描源目录");
 
     [ObservableProperty]
-    private string _globalBitDepth = string.Empty;
+    public partial bool IsProbing { get; private set; }
 
     [ObservableProperty]
-    private string _globalAudioCodec = string.Empty;
+    public partial bool IsTransferring { get; private set; }
 
-    [ObservableProperty]
-    private string _globalAudioChannel = string.Empty;
+    public IReadOnlyList<MediaFile> Files => _files;
 
-    [ObservableProperty]
-    private string _globalReleaseGroup = string.Empty;
+    /// <summary>当前模式下显示并参与处理的文件。字幕模式不处理视频和音轨，因此也不显示。</summary>
+    public IReadOnlyList<MediaFile> VisibleFiles { get; private set; } = [];
 
-    [ObservableProperty]
-    private bool _autoCreateSeasonFolder = false;
+    public string? ProbeToolName => _probe?.ToolName;
 
-    [ObservableProperty]
-    private bool _selectionModeEnabled = false;
+    /// <summary>最近一次扫描启动的媒体信息读取，未启动时为已完成的任务。</summary>
+    public Task ProbeTask { get; private set; } = Task.CompletedTask;
 
-    /// <summary>
-    /// 工作模式切换：false = 常规媒体整理模式，true = 专属字幕匹配模式
-    /// </summary>
-    [ObservableProperty]
-    private bool _subtitleMatchingMode = false;
+    /// <summary>最近一次执行，未执行过时为已完成的任务。</summary>
+    public Task TransferTask { get; private set; } = Task.CompletedTask;
 
-    /// <summary>
-    /// 工作模式切换：true = 电影整理模式（无需季和集）
-    /// </summary>
-    [ObservableProperty]
-    private bool _movieMode = false;
+    // ---------- 扫描 ----------
 
-    // ================== 文件列表区 ==================
-
-    public ObservableCollection<MediaFileItem> MediaFiles { get; }
-
-    [ObservableProperty]
-    private MediaFileItem? _selectedItem;
-
-    [ObservableProperty]
-    private string _globalStatusMessage = "Ready";
-
-
-    // ================== 当任意全局或局部属性变更时，触发重试计算 ==================
-
-    partial void OnGlobalSeasonChanged(int value) => RecalculateAllTargetFileNames();
-    partial void OnStartEpisodeChanged(int? value) => RecalculateAllTargetFileNames();
-    partial void OnDefaultSubtitleLanguageChanged(string value) => RecalculateAllTargetFileNames();
-    partial void OnTargetRootPathChanged(string value) => RecalculateAllTargetFileNames();
-    partial void OnGlobalShowNameChanged(string value) => RecalculateAllTargetFileNames();
-    partial void OnGlobalResolutionChanged(string value) => RecalculateAllTargetFileNames();
-    partial void OnGlobalQualityChanged(string value) => RecalculateAllTargetFileNames();
-    partial void OnGlobalVideoCodecChanged(string value) => RecalculateAllTargetFileNames();
-    partial void OnGlobalBitDepthChanged(string value) => RecalculateAllTargetFileNames();
-    partial void OnGlobalAudioCodecChanged(string value) => RecalculateAllTargetFileNames();
-    partial void OnGlobalAudioChannelChanged(string value) => RecalculateAllTargetFileNames();
-    partial void OnGlobalReleaseGroupChanged(string value) => RecalculateAllTargetFileNames();
-    partial void OnAutoCreateSeasonFolderChanged(bool value) => RecalculateAllTargetFileNames();
-    partial void OnSubtitleMatchingModeChanged(bool value) => RecalculateAllTargetFileNames();
-    partial void OnMovieModeChanged(bool value) => RecalculateAllTargetFileNames();
-
-    /// <summary>
-    /// 加载并扫描指定目录下的媒体真实文件
-    /// </summary>
-    public void LoadMediaFilesFromDirectory(string directoryPath)
+    public void Scan()
     {
-        if (!Directory.Exists(directoryPath)) return;
+        if (IsTransferring) return;
+        _probeCancellation?.Cancel();
+        _probeCancellation = null;
+        IsProbing = false;
 
-        MediaFiles.Clear();
-        var allowedExtensions = new HashSet<string> { ".mp4", ".mkv", ".ts", ".avi", ".mka", ".flac", ".ass", ".srt", ".sup", ".vtt" };
+        // 输出目录默认跟随源目录；用户改成别处后就不再改动。
+        if (TargetRoot == _lastSource) TargetRoot = SourceDirectory;
+        _lastSource = SourceDirectory;
 
-        var files = Directory.GetFiles(directoryPath)
-            .Where(f => allowedExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()))
-            .OrderBy(f => f) // 按字母排序保证集数顺序
-            .ToList();
-
-        foreach (var file in files)
+        List<MediaFile> scanned;
+        try
         {
-            string ext = Path.GetExtension(file).ToLowerInvariant();
-            var item = new MediaFileItem
-            {
-                OriginalPath = file,
-                OriginalFileName = Path.GetFileName(file),
-                Extension = Path.GetExtension(file),
-                FileType = CategorizeFileType(ext)
-            };
-
-            _parsingService.Parse(item);
-            MediaFiles.Add(item);
+            string directory = PathRules.Expand(SourceDirectory);
+            scanned = MediaScanner.Scan(directory);
         }
-
-        // 解析完毕后统一计算一下目标文件名
-        RecalculateAllTargetFileNames();
-    }
-
-    /// <summary>
-    /// 根据扩展名分类文件类型
-    /// </summary>
-    public static MediaFileType CategorizeFileType(string extensionLower)
-    {
-        return extensionLower switch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            ".ass" or ".srt" or ".sup" or ".vtt" => MediaFileType.Subtitle,
-            ".mka" or ".flac" => MediaFileType.Audio,
-            _ => MediaFileType.Video
-        };
-    }
-
-    /// <summary>
-    /// 获取常见音频编码对应的默认声道
-    /// </summary>
-    public static string? GetDefaultChannelForCodec(string codec)
-    {
-        return codec switch
-        {
-            "AAC" or "FLAC" or "OPUS" or "MP3" => "2.0",
-            "AC-3" or "E-AC-3" or "DTS" => "5.1",
-            "TrueHD" => "7.1",
-            _ => null
-        };
-    }
-
-    /// <summary>
-    /// 当选中的单体独立参数修改时（由 UI / View 侧监听事件推回来，或使用 PropertyChanged 订阅），
-    /// 单独更新具体一项的目标文件名。
-    /// </summary>
-    public void RecalculateTargetFileName(MediaFileItem item)
-    {
-        // 如果是字幕匹配模式，使用专属字幕命名逻辑
-        if (SubtitleMatchingMode && item.FileType == MediaFileType.Subtitle)
-        {
-            RecalculateSubtitleTargetFileName(item);
+            Load([]);
+            Status = new($"无法读取目录：{ex.Message}", StatusLevel.Error);
             return;
         }
 
-        // 1. 剧集名称：全局参数优先 -> 解析参数 -> UnknownShow
-        string showName = !string.IsNullOrWhiteSpace(GlobalShowName)
-            ? GlobalShowName
-            : (!string.IsNullOrWhiteSpace(item.ParsedShowName) ? item.ParsedShowName : "UnknownShow");
-
-        // 2. 季 (Season)：独立参数 > 全局参数 > 解析参数
-        int season = item.Season ?? (GlobalSeason >= 0 ? GlobalSeason : (item.ParsedSeason ?? 1));
-
-        // 3. 集 (Episode)：如果全局设置了起始集，严格计算顺序递增。否则：独立参数 > 解析参数 > 1
-        int episode = item.Episode ?? item.ParsedEpisode ?? 1;
-        int? episodeEnd = item.EpisodeEnd ?? item.ParsedEpisodeEnd;
-        if (StartEpisode.HasValue)
+        Load(scanned);
+        if (scanned.Count == 0)
         {
-            int index = MediaFiles.IndexOf(item);
-            if (index >= 0)
-            {
-                // 找出包括当前文件在内，一共出现过多少个【不同的底层文件组】
-                int distinctCount = MediaFiles.Take(index + 1)
-                    .Select(f => GetBaseGroupKey(f))
-                    .Distinct()
-                    .Count();
-
-                // 第 N 个不重复的文件组，它的偏移量就应该是 (N - 1)
-                episode = StartEpisode.Value + (distinctCount - 1);
-
-                // 多集文件保持集数跨度：如原文件为 01-03，起始集=5，则变为 05-07
-                if (episodeEnd.HasValue)
-                {
-                    int originalStart = item.Episode ?? item.ParsedEpisode ?? 1;
-                    int span = episodeEnd.Value - originalStart;
-                    episodeEnd = episode + span;
-                }
-            }
+            Status = new("目录中没有支持的媒体文件（不包含子目录）", StatusLevel.Warning);
+            return;
         }
-
-        // 4. 基础命名构建：ShowName - S01E01 或 ShowName - S01E01-E03 或 ShowName
-        string baseName;
-        if (MovieMode)
+        if (_probe is null)
         {
-            baseName = showName;
+            Status = new($"已扫描 {scanned.Count} 个文件（未检测到 ffprobe 或 mkvmerge，仅按文件名识别）");
+            return;
         }
-        else
-        {
-            string epPart = episodeEnd.HasValue && episodeEnd.Value != episode
-                ? $"E{episode:D2}-E{episodeEnd.Value:D2}"
-                : $"E{episode:D2}";
-            baseName = $"{showName} - S{season:D2}{epPart}";
-        }
-
-        // 获取分辨率与质量，采用"独立参数 > 全局参数 > 解析参数"的策略
-        string finalRes = !string.IsNullOrWhiteSpace(item.Resolution) ? item.Resolution : (!string.IsNullOrWhiteSpace(GlobalResolution) ? GlobalResolution : item.ParsedResolution ?? "");
-        string finalQa = !string.IsNullOrWhiteSpace(item.Quality) ? item.Quality : (!string.IsNullOrWhiteSpace(GlobalQuality) ? GlobalQuality : item.ParsedQuality ?? "");
-        string finalVC = !string.IsNullOrWhiteSpace(item.VideoCodec) ? item.VideoCodec : (!string.IsNullOrWhiteSpace(GlobalVideoCodec) ? GlobalVideoCodec : item.ParsedVideoCodec ?? "");
-        string finalBD = !string.IsNullOrWhiteSpace(item.BitDepth) ? item.BitDepth : (!string.IsNullOrWhiteSpace(GlobalBitDepth) ? GlobalBitDepth : item.ParsedBitDepth ?? "");
-        string finalAC = !string.IsNullOrWhiteSpace(item.AudioCodec) ? item.AudioCodec : (!string.IsNullOrWhiteSpace(GlobalAudioCodec) ? GlobalAudioCodec : item.ParsedAudioCodec ?? "");
-        string finalACh = !string.IsNullOrWhiteSpace(item.AudioChannel) ? item.AudioChannel : (!string.IsNullOrWhiteSpace(GlobalAudioChannel) ? GlobalAudioChannel : item.ParsedAudioChannel ?? "");
-        string finalRG = !string.IsNullOrWhiteSpace(item.ReleaseGroup) ? item.ReleaseGroup : (!string.IsNullOrWhiteSpace(GlobalReleaseGroup) ? GlobalReleaseGroup : item.ParsedReleaseGroup ?? "");
-
-        // 5. 组凑可选标签：如 [WEBDL-1080p][FLAC][x265 10bit]-ReleaseGroup
-        string qr = "";
-        var qrList = new List<string>();
-        if (!string.IsNullOrWhiteSpace(finalQa)) qrList.Add(finalQa);
-        if (!string.IsNullOrWhiteSpace(finalRes)) qrList.Add(finalRes);
-        if (qrList.Count > 0) qr = $"[{string.Join("-", qrList)}]";
-
-        string ac = "";
-        var acList = new List<string>();
-        if (!string.IsNullOrWhiteSpace(finalAC)) acList.Add(finalAC);
-        if (!string.IsNullOrWhiteSpace(finalACh)) acList.Add(finalACh);
-        if (acList.Count > 0) ac = $"[{string.Join(" ", acList)}]";
-
-        string cb = "";
-        var cbList = new List<string>();
-        if (!string.IsNullOrWhiteSpace(finalVC)) cbList.Add(finalVC);
-        if (!string.IsNullOrWhiteSpace(finalBD)) cbList.Add(finalBD);
-        if (cbList.Count > 0) cb = $"[{string.Join(" ", cbList)}]";
-
-        string rg = "";
-        if (!string.IsNullOrWhiteSpace(finalRG)) rg = $"-{finalRG}";
-
-        string tagString = $"{qr}{ac}{cb}{rg}";
-        if (!string.IsNullOrEmpty(tagString)) tagString = $" - {tagString}";
-
-        // 6. 语言后缀：主要应用于外挂字幕 (音轨不需要后缀，即 .mka、.flac 不需要添加 .zh-Hans 后缀)
-        string langSuffix = "";
-        bool isSubtitle = item.FileType == MediaFileType.Subtitle;
-
-        string lang = !string.IsNullOrWhiteSpace(item.Language) ? item.Language : (!string.IsNullOrWhiteSpace(DefaultSubtitleLanguage) ? DefaultSubtitleLanguage : item.ParsedLanguage ?? "");
-        if (isSubtitle && !string.IsNullOrWhiteSpace(lang))
-        {
-            langSuffix = $".{lang}";
-            // 双语字幕标签（如 简日双语、繁日雙語）
-            string? bilingualLabel = item.ParsedBilingualLabel;
-            if (!string.IsNullOrWhiteSpace(bilingualLabel))
-            {
-                langSuffix += $".{bilingualLabel}";
-            }
-        }
-
-        // 最终文件名
-        string fileName = $"{baseName}{tagString}{langSuffix}{item.Extension}";
-
-        // 7. 处理父目录 (如果开启了自动创建季文件夹)
-        string seasonFolder = (!MovieMode && AutoCreateSeasonFolder) ? $"Season {season:D2}" : "";
-
-        // 赋值给绑定的预览字段 (这里提供相对路径的预览)
-        item.TargetFileName = string.IsNullOrEmpty(seasonFolder)
-            ? fileName
-            : Path.Combine(seasonFolder, fileName);
+        ProbeTask = ProbeAsync(_probe);
     }
 
-    /// <summary>
-    /// 字幕匹配模式下的专属命名计算：
-    /// 普通格式：[VideoBaseName].[Group].[Lang].ext
-    /// 双语格式：[VideoBaseName].[Lang].双语标签(Group).ext  或  [VideoBaseName].[Lang].双语标签.ext
-    /// </summary>
-    private void RecalculateSubtitleTargetFileName(MediaFileItem subtitleItem)
+    public void Load(IEnumerable<MediaFile> files)
     {
-        // 1. 先执行字幕-视频绑定（通过相同的 S/E）
-        MatchSubtitleToVideo(subtitleItem);
+        _files.Clear();
+        _files.AddRange(files);
+        UpdatePreviews();
+    }
 
-        // 2. 获取视频基础名称（字幕匹配模式下使用视频的原始文件名，不做任何重命名）
-        string videoBaseName;
-        if (subtitleItem.AssociatedVideoItem != null)
+    private async Task ProbeAsync(IMediaProbe probe)
+    {
+        var videos = new ConcurrentQueue<MediaFile>(_files.Where(file => file.Kind == MediaKind.Video));
+        int total = videos.Count, completed = 0;
+        if (total == 0)
         {
-            var video = subtitleItem.AssociatedVideoItem;
-            // 直接使用视频的原始文件名作为基础名，视频本身不被重命名
-            videoBaseName = Path.GetFileNameWithoutExtension(video.OriginalFileName);
-        }
-        else
-        {
-            // 未找到匹配的视频，回退为常规命名
-            int season = subtitleItem.Season ?? (GlobalSeason >= 0 ? GlobalSeason : (subtitleItem.ParsedSeason ?? 1));
-            int episode = subtitleItem.Episode ?? subtitleItem.ParsedEpisode ?? 1;
-            int? episodeEnd = subtitleItem.EpisodeEnd ?? subtitleItem.ParsedEpisodeEnd;
-            string showName = !string.IsNullOrWhiteSpace(GlobalShowName)
-                ? GlobalShowName
-                : (!string.IsNullOrWhiteSpace(subtitleItem.ParsedShowName) ? subtitleItem.ParsedShowName : "UnknownShow");
-            string epPart = episodeEnd.HasValue && episodeEnd.Value != episode
-                ? $"E{episode:D2}-E{episodeEnd.Value:D2}"
-                : $"E{episode:D2}";
-            videoBaseName = $"{showName} - S{season:D2}{epPart}";
-        }
-
-        // 3. 构建字幕后缀：根据是否双语采用不同的格式
-        string? finalRG = !string.IsNullOrWhiteSpace(subtitleItem.ReleaseGroup) ? subtitleItem.ReleaseGroup : (!string.IsNullOrWhiteSpace(GlobalReleaseGroup) ? GlobalReleaseGroup : subtitleItem.ParsedReleaseGroup);
-
-        string lang = !string.IsNullOrWhiteSpace(subtitleItem.Language)
-            ? subtitleItem.Language
-            : (!string.IsNullOrWhiteSpace(DefaultSubtitleLanguage) ? DefaultSubtitleLanguage : subtitleItem.ParsedLanguage ?? "");
-
-        string? bilingualLabel = subtitleItem.ParsedBilingualLabel;
-
-        string suffix;
-        if (!string.IsNullOrWhiteSpace(bilingualLabel))
-        {
-            // 双语字幕格式：.{lang}.双语标签  或  .{lang}.双语标签(Group)
-            var parts = new List<string>();
-            if (!string.IsNullOrWhiteSpace(lang))
-                parts.Add(lang);
-            string labelWithGroup = !string.IsNullOrWhiteSpace(finalRG)
-                ? $"{bilingualLabel}({finalRG})"
-                : bilingualLabel;
-            parts.Add(labelWithGroup);
-            suffix = "." + string.Join(".", parts);
-        }
-        else
-        {
-            // 普通字幕格式：.[Group].[Lang].ext
-            var suffixParts = new List<string>();
-            if (!string.IsNullOrWhiteSpace(finalRG))
-                suffixParts.Add(finalRG);
-            if (!string.IsNullOrWhiteSpace(lang))
-                suffixParts.Add(lang);
-            suffix = suffixParts.Count > 0 ? "." + string.Join(".", suffixParts) : "";
-        }
-
-        string fileName = $"{videoBaseName}{suffix}{subtitleItem.Extension}";
-
-        // 4. 处理父目录
-        int finalSeason = subtitleItem.Season ?? (GlobalSeason >= 0 ? GlobalSeason : (subtitleItem.ParsedSeason ?? 1));
-        string seasonFolder = AutoCreateSeasonFolder ? $"Season {finalSeason:D2}" : "";
-
-        subtitleItem.TargetFileName = string.IsNullOrEmpty(seasonFolder)
-            ? fileName
-            : Path.Combine(seasonFolder, fileName);
-    }
-
-    /// <summary>
-    /// 字幕-视频绑定：通过相同的 Season/Episode 匹配
-    /// </summary>
-    private void MatchSubtitleToVideo(MediaFileItem subtitleItem)
-    {
-        int subSeason = subtitleItem.Season ?? (GlobalSeason >= 0 ? GlobalSeason : (subtitleItem.ParsedSeason ?? 1));
-        int subEpisode = subtitleItem.Episode ?? subtitleItem.ParsedEpisode ?? 1;
-
-        var matchedVideo = MediaFiles.FirstOrDefault(f =>
-            f.FileType == MediaFileType.Video &&
-            (f.Season ?? (GlobalSeason >= 0 ? GlobalSeason : (f.ParsedSeason ?? 1))) == subSeason &&
-            (f.Episode ?? f.ParsedEpisode ?? 1) == subEpisode);
-
-        subtitleItem.AssociatedVideoItem = matchedVideo;
-    }
-
-    private void RecalculateAllTargetFileNames()
-    {
-        if (SubtitleMatchingMode)
-        {
-            // 字幕匹配模式：视频文件保持原始名称不变，仅处理字幕文件的目标名
-            foreach (var item in MediaFiles.Where(f => f.FileType == MediaFileType.Video))
-            {
-                item.TargetFileName = item.OriginalFileName;
-            }
-            foreach (var item in MediaFiles.Where(f => f.FileType != MediaFileType.Video))
-            {
-                RecalculateTargetFileName(item);
-            }
-        }
-        else
-        {
-            foreach (var item in MediaFiles)
-            {
-                RecalculateTargetFileName(item);
-            }
-        }
-    }
-
-
-    // ================== 勾选操作方法 ==================
-
-    public void SelectAll()
-    {
-        foreach (var item in MediaFiles) item.IsSelected = true;
-    }
-
-    public void DeselectAll()
-    {
-        foreach (var item in MediaFiles) item.IsSelected = false;
-    }
-
-    public void InvertSelection()
-    {
-        foreach (var item in MediaFiles) item.IsSelected = !item.IsSelected;
-    }
-
-    // ================== 执行命令区 (RelayCommand) ==================
-
-    /// <summary>
-    /// 检查命令是否可以执行：GlobalSeason 必须 >= 0（必填项校验）
-    /// </summary>
-    private bool CanExecuteProcess() => GlobalSeason >= 0;
-
-    [RelayCommand(CanExecute = nameof(CanExecuteProcess))]
-    private async Task ProcessMoveAsync()
-    {
-        await ProcessFilesAsync(FileOpMode.Move);
-    }
-
-    [RelayCommand(CanExecute = nameof(CanExecuteProcess))]
-    private async Task ProcessCopyAsync()
-    {
-        await ProcessFilesAsync(FileOpMode.Copy);
-    }
-
-    [RelayCommand(CanExecute = nameof(CanExecuteProcess))]
-    private async Task ProcessHardLinkAsync()
-    {
-        await ProcessFilesAsync(FileOpMode.HardLink);
-    }
-
-    /// <summary>
-    /// 核心批处理逻辑
-    /// </summary>
-    private async Task ProcessFilesAsync(FileOpMode mode)
-    {
-        // 1. 检查整体路径
-        if (string.IsNullOrWhiteSpace(TargetRootPath))
-        {
-            GlobalStatusMessage = "错误：未指定目标路径";
+            Status = new($"已扫描 {_files.Count} 个文件");
             return;
         }
 
-        GlobalStatusMessage = $"开始执行 [{mode}]...";
-
-        int errorCount = 0;
-
-        // 2. 遍历执行（遇到错误不中断，跳过不合条件的项）
-        // 字幕匹配模式下仅处理字幕文件，视频文件不参与任何物理操作
-        var filesToProcess = MediaFiles
-            .Where(f => !SelectionModeEnabled || f.IsSelected)
-            .Where(f => !SubtitleMatchingMode || f.FileType != MediaFileType.Video);
-        foreach (var item in filesToProcess)
+        using var cancellation = new CancellationTokenSource();
+        _probeCancellation = cancellation;
+        IsProbing = true;
+        var results = new ConcurrentDictionary<MediaFile, MediaTags>();
+        ReportProgress();
+        try
         {
-            try
+            var work = Task.WhenAll(Enumerable.Range(0, Math.Min(ProbeWorkers, total)).Select(_ => Task.Run(WorkAsync)));
+            while (await Task.WhenAny(work, Task.Delay(RefreshInterval)) != work)
             {
-                string finalDestPath = Path.Combine(TargetRootPath, item.TargetFileName);
-
-                await _fileOpsService.ExecuteTransferAsync(item, finalDestPath, mode);
-                item.IsProcessed = true;
-                item.StatusMessage = "成功";
-                item.HasError = false;
+                if (cancellation.IsCancellationRequested) break;
+                ApplyResults();
+                ReportProgress();
             }
-            catch (Exception ex)
+            await work;
+            ApplyResults();
+            int failed = total - results.Count;
+            Status = failed == 0
+                ? new($"已扫描 {_files.Count} 个文件，已用 {probe.ToolName} 读取媒体信息", StatusLevel.Success)
+                : new($"已扫描 {_files.Count} 个文件，其中 {failed} 个无法读取媒体信息，按文件名识别", StatusLevel.Warning);
+        }
+        catch (OperationCanceledException)
+        {
+            // 只读了一部分时，同一部剧会出现两种标签格式，所以全部退回文件名识别。
+            foreach (var file in results.Keys) file.Probed = MediaTags.Empty;
+            // 重新扫描也会取消上一次读取，这时列表和状态已属于新的扫描。
+            if (_probeCancellation == cancellation)
             {
-                // 单个文件失败：只更新单体异常，继续循环
-                item.HasError = true;
-                item.StatusMessage = $"[{mode}失败]: {ex.Message}";
-                errorCount++;
+                UpdatePreviews();
+                Status = new("已停止读取媒体信息，仅按文件名识别", StatusLevel.Warning);
+            }
+        }
+        finally
+        {
+            if (_probeCancellation == cancellation)
+            {
+                _probeCancellation = null;
+                IsProbing = false;
             }
         }
 
-        if (errorCount > 0)
+        async Task WorkAsync()
         {
-            GlobalStatusMessage = $"处理结束 失败：有 {errorCount} 项遇到如跨盘/权限等错误 (选择列表项查看细节)";
+            while (videos.TryDequeue(out var file))
+            {
+                var tags = await probe.ReadAsync(file.Path, cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (tags is not null && tags != MediaTags.Empty) results[file] = tags;
+                Interlocked.Increment(ref completed);
+            }
         }
-        else
+
+        void ApplyResults()
         {
-            GlobalStatusMessage = "处理结束：全部成功完成";
+            foreach (var (file, tags) in results) file.Probed = tags;
+            UpdatePreviews();
+        }
+
+        void ReportProgress() => Status = new($"正在用 {probe.ToolName} 读取媒体信息 {completed}/{total}，按 Esc 跳过");
+    }
+
+    // ---------- 编辑 ----------
+
+    public void SetOverrides(MediaFile file, MediaTags overrides)
+    {
+        if (file.Overrides == overrides) return;
+        file.Overrides = overrides;
+        UpdatePreviews();
+    }
+
+    public void SetChecked(MediaFile file, bool isChecked) => SetChecked([file], _ => isChecked);
+    public void CheckAll() => SetChecked(VisibleFiles, _ => true);
+    public void UncheckAll() => SetChecked(VisibleFiles, _ => false);
+    public void InvertChecked() => SetChecked(VisibleFiles, file => !file.IsChecked);
+
+    private void SetChecked(IReadOnlyList<MediaFile> files, Func<MediaFile, bool> value)
+    {
+        foreach (var file in files) file.IsChecked = value(file);
+        UpdatePreviews();
+    }
+
+    private void UpdatePreviews()
+    {
+        VisibleFiles = Mode == WorkMode.Subtitle ? _files.Where(file => file.Kind == MediaKind.Subtitle).ToList() : [.. _files];
+
+        var previews = NameBuilder.Build(_files, new NamingOptions(Mode, GlobalTags, StartEpisode, UseSeasonFolder));
+        for (int i = 0; i < _files.Count; i++)
+        {
+            var file = _files[i];
+            // 参数改过之后，上一次的处理结果就不再对应当前预览。
+            if (file.State != FileState.Pending && file.Preview.RelativePath != previews[i].RelativePath)
+            {
+                file.State = FileState.Pending;
+                file.StateMessage = null;
+            }
+            file.Preview = previews[i];
+            file.Conflict = null;
+            file.IsInPlace = false;
+        }
+
+        // 编辑参数时会频繁重算，这里只检查列表内部的重名，磁盘上的冲突留到执行前检查。
+        foreach (var item in PlanFor(TransferMode.Move, _ => false).Rejected)
+        {
+            if (item.Status is TransferStatus.DuplicateTarget or TransferStatus.Cycle) item.File.Conflict = item.Reason;
+            else if (item.Status is TransferStatus.AlreadyInPlace) item.File.IsInPlace = true;
+        }
+
+        if (SelectedFile is null || !VisibleFiles.Contains(SelectedFile)) SelectedFile = VisibleFiles.FirstOrDefault();
+        FilesChanged?.Invoke();
+    }
+
+    // ---------- 执行 ----------
+
+    /// <summary>检查现在能否执行；不能时更新状态栏说明原因并返回 null。</summary>
+    public TransferPlan? TryCreatePlan(TransferMode mode)
+    {
+        if (IsTransferring) return null;
+        string? problem = IsProbing ? "正在读取媒体信息，请等待完成，或按 Esc 跳过"
+            : VisibleFiles.Count == 0 ? "没有可处理的文件，请先扫描"
+            : !VisibleFiles.Any(file => file.IsChecked) ? "没有勾选任何文件"
+            : string.IsNullOrWhiteSpace(TargetRoot) ? "请填写输出目录"
+            : null;
+        if (problem is null) return PlanFor(mode);
+        Status = new(problem, StatusLevel.Warning);
+        return null;
+    }
+
+    private TransferPlan PlanFor(TransferMode mode, Func<string, bool>? fileExists = null)
+        => TransferPlan.Create(VisibleFiles.Where(file => file.IsChecked), PathRules.Expand(TargetRoot), mode, fileExists);
+
+    /// <summary>执行计划。单个文件失败不会中断其余文件。</summary>
+    public Task ExecuteAsync(TransferPlan plan) => IsTransferring ? Task.CompletedTask : TransferTask = TransferAsync(plan);
+
+    private async Task TransferAsync(TransferPlan plan)
+    {
+        using var cancellation = new CancellationTokenSource();
+        _transferCancellation = cancellation;
+        IsTransferring = true;
+
+        string action = NameOf(plan.Mode);
+        int started = 0, succeeded = 0, failed = 0;
+        var results = new ConcurrentQueue<(TransferItem Item, string? Error)>();
+        foreach (var item in plan.Rejected) SetResult(item.File, FileState.Skipped, item.Reason);
+        try
+        {
+            var work = Task.Run(WorkAsync);
+            while (!work.IsCompleted)
+            {
+                ReportProgress();
+                await Task.WhenAny(work, Task.Delay(RefreshInterval));
+                ApplyResults();
+            }
+            await work;
+            ApplyResults();
+        }
+        finally
+        {
+            _transferCancellation = null;
+            IsTransferring = false;
+        }
+
+        int remaining = plan.Ready.Count - succeeded - failed;
+        string summary = $"{action}{(remaining > 0 ? "已停止" : "完成")}：成功 {succeeded}"
+            + (plan.Rejected.Count > 0 ? $"，跳过 {plan.Rejected.Count}" : "")
+            + (failed > 0 ? $"，失败 {failed}" : "")
+            + (remaining > 0 ? $"，未处理 {remaining}" : "")
+            + (plan.Rejected.Count + failed > 0 ? "（选中文件可查看原因）" : "");
+        Status = new(summary, failed > 0 ? StatusLevel.Error : plan.Rejected.Count + remaining > 0 ? StatusLevel.Warning : StatusLevel.Success);
+        UpdatePreviews();
+
+        // 在后台线程逐个处理，只写入 results；列表和状态都由界面线程更新。
+        async Task WorkAsync()
+        {
+            foreach (var item in plan.Ready)
+            {
+                if (cancellation.IsCancellationRequested) return;
+                Interlocked.Increment(ref started);
+                string? error = null;
+                try
+                {
+                    await _transferService.TransferAsync(item.File.Path, item.Destination, plan.Mode);
+                }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                }
+                results.Enqueue((item, error));
+            }
+        }
+
+        void ApplyResults()
+        {
+            if (results.IsEmpty) return;
+            while (results.TryDequeue(out var result))
+            {
+                if (result.Error is null) succeeded++;
+                else failed++;
+
+                if (result.Error is not null) SetResult(result.Item.File, FileState.Failed, result.Error);
+                else if (plan.Mode == TransferMode.Move) ReplaceMoved(result.Item.File, result.Item.Destination);
+                else SetResult(result.Item.File, FileState.Done, null);
+            }
+            FilesChanged?.Invoke();
+        }
+
+        void ReportProgress()
+        {
+            // 停止后保留“正在停止”的提示。
+            if (plan.Ready.Count == 0 || cancellation.IsCancellationRequested) return;
+            int current = Math.Max(1, Volatile.Read(ref started));
+            Status = new($"正在{action} {current}/{plan.Ready.Count}：{plan.Ready[current - 1].File.Name}（按 Esc 停止）");
         }
     }
 
-    /// <summary>
-    /// 提取文件的防重名主键（去除语言后缀），使外挂字幕可以和视频文件匹配成同一集
-    /// </summary>
-    private static string GetBaseGroupKey(MediaFileItem item)
+    /// <summary>停止正在进行的读取或处理。正在处理的那个文件会先完成，不会留下半个文件。</summary>
+    public void Cancel()
     {
-        if (string.IsNullOrWhiteSpace(item.OriginalFileName)) return "";
-
-        string name = Path.GetFileNameWithoutExtension(item.OriginalFileName);
-        string lower = name.ToLowerInvariant();
-
-        string[] suffixes = {
-            ".zh-cn", ".zh-tw", ".zh-hk", ".zh-hans", ".zh-hant", ".zh", ".cn",
-            ".en", ".eng", ".chs", ".cht", ".tc", ".sc", ".jp", ".jap", ".kr", ".kor",
-            ".ru", ".rus", ".spa", ".fre", ".ger", ".ita", ".chi", ".zho",
-            ".default", ".forced", ".cc", ".sdh", ".jptc", ".jpsc"
-        };
-
-        bool stripped = true;
-        while (stripped)
+        if (_transferCancellation is { } transfer)
         {
-            stripped = false;
-            foreach (var suffix in suffixes)
-            {
-                if (lower.EndsWith(suffix))
-                {
-                    name = name.Substring(0, name.Length - suffix.Length);
-                    lower = name.ToLowerInvariant();
-                    stripped = true;
-                    break;
-                }
-            }
+            transfer.Cancel();
+            Status = new("正在停止，等待当前文件处理完……", StatusLevel.Warning);
         }
+        else
+        {
+            _probeCancellation?.Cancel();
+        }
+    }
 
-        // 去除残留的点、横杠或空格（比如用户写了 "jptc" 没加点导致残留的 '.'）
-        return lower.TrimEnd('.', ' ', '-', '_');
+    public static string NameOf(TransferMode mode) => mode switch
+    {
+        TransferMode.Move => "移动",
+        TransferMode.Copy => "复制",
+        _ => "硬链接"
+    };
+
+    /// <summary>选择音频编码时常用的声道数，仅作为默认值。</summary>
+    public static string? DefaultChannelFor(string? audioCodec) => audioCodec switch
+    {
+        "AAC" or "FLAC" or "OPUS" or "MP3" => "2.0",
+        "AC-3" or "E-AC-3" or "DTS" => "5.1",
+        "TrueHD" => "7.1",
+        _ => null
+    };
+
+    private static void SetResult(MediaFile file, FileState state, string? message)
+    {
+        file.State = state;
+        file.StateMessage = message;
+    }
+
+    private void ReplaceMoved(MediaFile file, string destination)
+    {
+        var moved = file.MovedTo(destination);
+        _files[_files.IndexOf(file)] = moved;
+        VisibleFiles = VisibleFiles.Select(visible => ReferenceEquals(visible, file) ? moved : visible).ToList();
+        if (ReferenceEquals(SelectedFile, file)) SelectedFile = moved;
     }
 }
