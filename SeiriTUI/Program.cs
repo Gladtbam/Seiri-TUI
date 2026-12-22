@@ -21,17 +21,11 @@ Console.InputEncoding = Encoding.UTF8;
 var viewModel = new MainViewModel(new FileTransferService(), MediaProbe.Detect());
 if (args.Length > 0) viewModel.SourceDirectory = PathRules.Expand(args[0]);
 
-try
-{
-    using var app = Application.Create().Init();
-    using var window = new MainWindow(viewModel);
-    // 扫描要在主循环启动后进行，这样媒体信息读取的后续步骤才会回到界面线程。
-    if (args.Length > 0) app.Invoke(viewModel.Scan);
-    app.Run(window);
-}
-finally
-{
-    // 驱动释放后再次关闭鼠标追踪并恢复光标，避免 shell 中出现残留字符。
-    Console.Write("\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?25h");
-}
+// 按相反顺序释放：先关闭界面，再由 TerminalInput 收尾并恢复终端设置。
+using var terminal = new TerminalInput();
+using var app = Application.Create().Init();
+using var window = new MainWindow(viewModel);
+// 扫描要在主循环启动后进行，这样媒体信息读取的后续步骤才会回到界面线程。
+if (args.Length > 0) app.Invoke(viewModel.Scan);
+app.Run(window);
 return 0;
