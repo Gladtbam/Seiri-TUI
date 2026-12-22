@@ -1,3 +1,5 @@
+using SeiriTUI.Services;
+
 namespace SeiriTUI.Models;
 
 /// <summary>扫描到的一个媒体文件，以及它的参数、预览和处理状态。</summary>
@@ -8,8 +10,11 @@ public sealed class MediaFile(string path, MediaKind kind, MediaTags parsed, str
     public string Extension { get; } = System.IO.Path.GetExtension(path);
     public MediaKind Kind { get; } = kind;
 
-    /// <summary>扫描时的文件名。移动后保持不变，用来判断字幕、音轨与视频是否属于同一组。</summary>
-    public string ScannedName { get; private init; } = System.IO.Path.GetFileName(path);
+    /// <summary>
+    /// 扫描时去掉语言后缀的主文件名，用来判断字幕、音轨与视频是否属于同一组。
+    /// 移动后保持不变；每次刷新预览都会用到，因此只在创建时计算一次。
+    /// </summary>
+    public string BaseName { get; private init; } = SubtitleLanguage.TrimSuffixes(System.IO.Path.GetFileNameWithoutExtension(path));
 
     /// <summary>从文件名自动识别的参数，优先级最低。</summary>
     public MediaTags Parsed { get; } = parsed;
@@ -45,7 +50,7 @@ public sealed class MediaFile(string path, MediaKind kind, MediaTags parsed, str
     /// </summary>
     public MediaFile MovedTo(string newPath) => new(newPath, Kind, Parsed, MovieTitle)
     {
-        ScannedName = ScannedName,
+        BaseName = BaseName,
         Probed = Probed,
         Overrides = Overrides,
         IsChecked = IsChecked,

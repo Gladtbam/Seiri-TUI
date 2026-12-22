@@ -46,11 +46,11 @@ public static class NameBuilder
     {
         var videos = new Dictionary<string, MediaTags>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in files)
-            if (file.Kind == MediaKind.Video) videos.TryAdd(BaseKey(file), file.Probed);
+            if (file.Kind == MediaKind.Video) videos.TryAdd(file.BaseName, file.Probed);
 
         return files.Select(file =>
         {
-            var probed = file.Kind == MediaKind.Video ? file.Probed : videos.GetValueOrDefault(BaseKey(file), MediaTags.Empty);
+            var probed = file.Kind == MediaKind.Video ? file.Probed : videos.GetValueOrDefault(file.BaseName, MediaTags.Empty);
             return MediaTags.Merge(probed, file.Parsed);
         }).ToArray();
     }
@@ -120,7 +120,7 @@ public static class NameBuilder
         int next = first;
         for (int i = 0; i < files.Count; i++)
         {
-            string key = BaseKey(files[i]);
+            string key = files[i].BaseName;
             if (!groups.TryGetValue(key, out numbers[i]))
             {
                 groups[key] = numbers[i] = next;
@@ -130,9 +130,6 @@ public static class NameBuilder
         }
         return numbers;
     }
-
-    /// <summary>去掉语言后缀的主文件名，外挂字幕、音轨与对应视频的结果相同。</summary>
-    private static string BaseKey(MediaFile file) => SubtitleLanguage.TrimSuffixes(Path.GetFileNameWithoutExtension(file.ScannedName));
 
     private static string EpisodeName(MediaTags tags, int season)
     {

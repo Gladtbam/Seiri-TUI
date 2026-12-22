@@ -36,6 +36,12 @@ public class FileNameParserTests
     [InlineData("Show.S02E05.2160p.WEB-DL.DDP5.1.H.265-NTb.mkv", "WEBDL", "2160p", "x265", null, "E-AC-3", "5.1")]
     [InlineData("Movie.2009.1080p.BluRay.x264.DTS-HD.MA.7.1.mkv", "BD", "1080p", "x264", null, "DTS", "7.1")]
     [InlineData("Show - 01 [4K AV1 10bit Opus].mkv", null, "2160p", "AV1", "10bit", "OPUS", null)]
+    [InlineData("Show.S01E05.1080p.WEB.H264.AAC-GRP.mkv", "WEBDL", "1080p", "x264", null, "AAC", null)]
+    [InlineData("show.s01e05.1080p.nf.web.h264.aac-grp.mkv", "WEBDL", "1080p", "x264", null, "AAC", null)]
+    [InlineData("Show.S01E05.1080p.TVRip.x264.AAC.mkv", "TVRip", "1080p", "x264", null, "AAC", null)]
+    [InlineData("Show - 05 [1916x1076 VP9 Vorbis].mkv", null, "1080p", "VP9", null, "Vorbis", null)]
+    [InlineData("[Group] Show - 05 [BDRemux 1080p AVC LPCM 2.0].mkv", "BD", "1080p", "x264", null, "PCM", "2.0")]
+    [InlineData("Show.S01E05.1080p.BluRay.DTS-HD.MA.6.1.x264-GRP.mkv", "BD", "1080p", "x264", null, "DTS", "6.1")]
     public void ReadsTechnicalTags(string name, string? quality, string resolution, string videoCodec, string? bitDepth, string audioCodec, string? channel)
     {
         Parse(name).Should().BeEquivalentTo(new
@@ -70,6 +76,14 @@ public class FileNameParserTests
     [InlineData("[Group] Show 2nd Season - 03 [1080p].mkv", 2, 3)]
     [InlineData("[Group] 某动画 第二季 第3集 [1080p].mp4", 2, 3)]
     [InlineData("[Group] 某动画 第十二季 [04].mp4", 12, 4)]
+    [InlineData("[Group] 某动画 第五集 [1080p].mp4", null, 5)]
+    [InlineData("[Group] 某动画 第二季 第十二话.mp4", 2, 12)]
+    [InlineData("某动画 第二十回.mp4", null, 20)]
+    [InlineData("某动画 第一百零五集.mp4", null, 105)]
+    [InlineData("某动画 第一百十二集.mp4", null, 112)]
+    [InlineData("某动画 第三百二十一集.mp4", null, 321)]
+    [InlineData("第一集团 05.mkv", null, 5)] // 普通词语不是集数
+    [InlineData("第一回忆 - 05.mkv", null, 5)]
     [InlineData("[Beatrice-Raws] Show Titles - 05 [BDRip].mkv", null, 5)] // 单词末尾的 s 不是季
     public void FindsSeasonAndEpisode(string name, int? season, int episode)
     {
@@ -88,6 +102,13 @@ public class FileNameParserTests
     [InlineData("[VCB-Studio] Show E05-E08 [1080p].mkv", 5, 8)]
     [InlineData("Show 第10~12集 [720p].mkv", 10, 12)]
     [InlineData("Show.S01E01E02.1080p.mkv", 1, 2)]
+    [InlineData("Show.S01E01E02E03.1080p.mkv", 1, 3)]
+    [InlineData("Show.S01E01-E02-E03.1080p.mkv", 1, 3)]
+    [InlineData("Show.E01E02.1080p.mkv", 1, 2)]
+    [InlineData("[Group] Show [EP05EP06][1080p].mkv", 5, 6)]
+    [InlineData("[Group][Show][E01E02][1080p].mkv", 1, 2)]
+    [InlineData("某动画 第一至三集.mkv", 1, 3)]
+    [InlineData("某动画 第十一-十三话.mkv", 11, 13)]
     public void FindsEpisodeRange(string name, int first, int last)
     {
         Parse(name).Episode.Should().Be(first);
@@ -134,7 +155,17 @@ public class FileNameParserTests
     public void FindsShowName(string name, string? expected) => Parse(name).ShowName.Should().Be(expected);
 
     [Fact]
-    public void CodecNameInsideTitleIsIgnored() => Parse("Magnum Opus - 01 [FLAC].mkv").AudioCodec.Should().Be("FLAC");
+    public void TagsInsideTitleAreIgnored()
+    {
+        Parse("Magnum Opus - 01 [FLAC].mkv").AudioCodec.Should().Be("FLAC");
+        Parse("Evangelion.2.0.You.Can.Not.Advance.2009.1080p.BluRay.mkv").AudioChannel.Should().BeNull();
+        Parse("Charlotte's.Web.2006.1080p.x264-GRP.mkv").Should().BeEquivalentTo(new { ShowName = "Charlotte's Web 2006", Quality = (string?)null, ReleaseGroup = "GRP" });
+        Parse("Show.S01E05.The.Dark.Web.1080p.mkv").Quality.Should().BeNull();
+    }
+
+    [Fact]
+    public void BareWebIsNotPartOfTheReleaseGroup()
+        => Parse("Show.S01E05.WEB-GRP.mkv").Should().BeEquivalentTo(new { Quality = "WEBDL", ReleaseGroup = "GRP" });
 
     [Theory]
     [InlineData("Toy Story 3 1080p.mkv", "Toy Story 3")]
@@ -197,6 +228,15 @@ public class FileNameParserTests
     [InlineData("Dual [jp_sc].ass", "zh-Hans", "简日双语")]
     [InlineData("Anime - 02 (chs&jp).ass", "zh-Hans", "简日双语")]
     [InlineData("Show [02][简日双语].ass", "zh-Hans", "简日双语")]
+    [InlineData("title.sc&jp.ass", "zh-Hans", "简日双语")]
+    [InlineData("title.chs&eng.ass", "zh-Hans", "简英双语")]
+    [InlineData("title.en&sc.ass", "zh-Hans", "简英双语")]
+    [InlineData("title.cht_eng.ass", "zh-Hant", "繁英雙語")]
+    [InlineData("Show.S01E05.简英双语.srt", "zh-Hans", "简英双语")]
+    [InlineData("Show [02][繁英字幕].srt", "zh-Hant", "繁英雙語")]
+    [InlineData("Show.S01E05.中英字幕.ass", "zh", "中英双语")]
+    [InlineData("Show.S01E05.中英双字.ass", "zh", "中英双语")]
+    [InlineData("Show [02][中日双语].ass", "zh", "中日双语")]
     [InlineData("Show - S01E01.zh-Hans.简日双语.ass", "zh-Hans", "简日双语")] // 本程序自己的输出
     [InlineData("Show - S01E01.zh-Hant.繁日雙語(Group).ass", "zh-Hant", "繁日雙語")]
     public void DetectsBilingualSubtitles(string name, string language, string label)
@@ -210,6 +250,7 @@ public class FileNameParserTests
     [InlineData("Tencent Video.mp4")]
     [InlineData("Escape Room.mkv")]
     [InlineData("The Great Pretender.mkv")]
+    [InlineData("中英街一号.S01E05.mkv")]
     public void IgnoresLanguageCodesInsideWords(string name) => Parse(name).Language.Should().BeNull();
 
     /// <summary>对已经整理过的文件再次处理，结果不应改变。</summary>
@@ -218,6 +259,9 @@ public class FileNameParserTests
     [InlineData("Show - S02E01-E03 - [WEBDL-1080p][E-AC-3 5.1][x264 8bit]-NTb.mkv")]
     [InlineData("Show - S00E03 - [BD-1080p][FLAC 2.0][x265 10bit]-CASO&DMG&SumiSora&VCB-Studio.zh-Hans.ass")]
     [InlineData("Show - S01E01.zh-Hans.简日双语.ass")]
+    [InlineData("Show - S01E01.zh-Hant.繁英雙語.ass")]
+    [InlineData("Show - S01E01.zh.中英双语.ass")]
+    [InlineData("Show - S01E01 - [TVRip-1080p][PCM 6.1][VP9].mkv")]
     [InlineData("Show - S01E01.mkv")]
     public void NamingIsStableWhenRepeated(string name) => TestFiles.NameOf(TestFiles.Parsed(name)).Should().Be(name);
 }

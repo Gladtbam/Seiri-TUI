@@ -20,26 +20,32 @@ public static partial class FileNameParser
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private const string Before = "(?<![a-z0-9])";
     private const string After = "(?![a-z0-9])";
+    private const string ChineseDigits = "[一二三四五六七八九十百零〇两]{1,5}";
 
     // ---------- 技术标签 ----------
 
-    [GeneratedRegex($@"{Before}(?:(?:3840|1920|1280|2560|854|848|720)x(?<h>2160|1080|1440|720|576|480)|(?<h>4320|2160|1440|1080|720|576|480)[pi]|(?<k>[48]k)){After}", Options)]
+    [GeneratedRegex($@"{Before}(?:(?<width>\d{{3,4}})x(?<height>\d{{3,4}})|(?<h>4320|2160|1440|1080|720|576|480)[pi]|(?<k>[48]k)){After}", Options)]
     private static partial Regex ResolutionRegex();
 
-    [GeneratedRegex($@"{Before}(?:(?<bdrip>bd-?rip)|(?<bd>blu-?ray|bd-?remux|bd)|(?<webdl>web-?dl)|(?<webrip>web-?rip)|(?<hdtv>hdtv(?:rip)?)|(?<dvdrip>dvd-?rip)|(?<dvd>dvd)){After}", Options)]
+    [GeneratedRegex($@"{Before}(?:(?<bdrip>bd-?rip)|(?<bd>blu-?ray|bd-?remux|bd)|(?<webdl>web-?dl)|(?<webrip>web-?rip)|(?<hdtv>hdtv(?:rip)?)|(?<tvrip>tv-?rip)|(?<dvdrip>dvd-?rip)|(?<dvd>dvd)){After}", Options)]
     private static partial Regex QualityRegex();
 
-    [GeneratedRegex($@"{Before}(?:(?<x265>[xh]\.?265|hevc)|(?<x264>[xh]\.?264|avc)|(?<av1>av1)){After}", Options)]
+    // 单独的 WEB（Scene 命名里指 WEB-DL）也可能是标题里的单词，如 Charlotte's Web，所以只在标题之后查找，
+    // 并且要求全大写，或紧跟在其他技术标签后面。
+    [GeneratedRegex(@"(?<![a-zA-Z0-9])(?<webdl>WEB|(?<=\u0001[\s._\-](?:[a-zA-Z0-9]{2,5}[\s._\-])?)[wW]eb)(?![a-zA-Z0-9])", RegexOptions.CultureInvariant)]
+    private static partial Regex BareWebRegex();
+
+    [GeneratedRegex($@"{Before}(?:(?<x265>[xh]\.?265|hevc)|(?<x264>[xh]\.?264|avc)|(?<av1>av1)|(?<vp9>vp-?9)){After}", Options)]
     private static partial Regex VideoCodecRegex();
 
     [GeneratedRegex($@"{Before}(?:(?<bits>8|10|12)-?bits?|(?:yuv)?4[024]{{2}}p(?<bits>8|10|12)|(?<x265>ma10p|main10)|(?<x264>hi10p|high10)|p(?<bits>8|10)){After}", Options)]
     private static partial Regex BitDepthRegex();
 
     // 音频编码后常直接跟声道数，如 AAC2.0、DDP5.1，所以末尾只排除字母。
-    [GeneratedRegex($@"{Before}(?:(?<eac3>e-?ac-?3|ddp|dd\+)|(?<ac3>ac-?3)|(?<truehd>truehd)|(?<dts>dts(?:-hd)?(?:[\s.]?ma)?)|(?<flac>flac)|(?<aac>aac)|(?<opus>opus)|(?<mp3>mp3))(?:x\d+)?(?![a-z])", Options)]
+    [GeneratedRegex($@"{Before}(?:(?<eac3>e-?ac-?3|ddp|dd\+)|(?<ac3>ac-?3)|(?<truehd>truehd)|(?<dts>dts(?:-hd)?(?:[\s.]?ma)?)|(?<flac>flac)|(?<aac>aac)|(?<opus>opus)|(?<mp3>mp3)|(?<vorbis>vorbis)|(?<pcm>l?pcm))(?:x\d+)?(?![a-z])", Options)]
     private static partial Regex AudioCodecRegex();
 
-    [GeneratedRegex(@"(?<!\d|\d\.)(?:7\.1|5\.1|2\.1|2\.0)(?!\d|\.\d)", Options)]
+    [GeneratedRegex(@"(?<!\d|\d\.)(?:7\.1|6\.1|5\.1|2\.1|2\.0)(?!\d|\.\d)", Options)]
     private static partial Regex AudioChannelRegex();
 
     // 没有对应命名参数、但同样不属于标题的内容：CRC 校验码、内封字幕数量、容器名。
@@ -48,18 +54,19 @@ public static partial class FileNameParser
 
     // ---------- 季集标记 ----------
 
-    // S01E02、S01E01-E03、S01E01E02、S01E01-03
-    [GeneratedRegex($@"{Before}s(?<s>\d{{1,3}})[\s._\-]*ep?[\s._\-]*(?<e>\d{{1,4}})(?!\d)(?:v\d+)?(?:\s*[-~]?\s*(?:s\d{{1,3}})?ep?(?<end>\d{{1,4}})(?!\d)|[-~](?<end>\d{{1,4}}){After})?", Options)]
+    // S01E02、S01E01-E03、S01E01E02E03、S01E01-03。连写多集时 end 取最后一个。
+    [GeneratedRegex($@"{Before}s(?<s>\d{{1,3}})[\s._\-]*ep?[\s._\-]*(?<e>\d{{1,4}})(?!\d)(?:v\d+)?(?:(?:\s*[-~]?\s*(?:s\d{{1,3}})?ep?(?<end>\d{{1,4}})(?!\d))+|[-~](?<end>\d{{1,4}}){After})?", Options)]
     private static partial Regex SeasonEpisodeRegex();
 
     [GeneratedRegex($@"{Before}(?<s>\d{{1,2}})x(?<e>\d{{2,3}}){After}", Options)]
     private static partial Regex CrossRegex();
 
-    // E05、EP05、Episode 05，可带范围
-    [GeneratedRegex($@"{Before}(?:e|(?:episode|ep)[\s._\-]*)(?<e>\d{{1,4}})(?!\d)(?:v\d+)?(?:\s*[-~]\s*(?:episode|ep?)?[\s._]*(?<end>\d{{1,4}}){After})?", Options)]
+    // E05、EP05、Episode 05，可带范围或连写多集（E01-E03、E01E02）
+    [GeneratedRegex($@"{Before}(?:e|(?:episode|ep)[\s._\-]*)(?<e>\d{{1,4}})(?!\d)(?:v\d+)?(?:(?:ep?(?<end>\d{{1,4}})(?!\d))+|\s*[-~]\s*(?:episode|ep?)?[\s._]*(?<end>\d{{1,4}}){After})?", Options)]
     private static partial Regex EpisodeRegex();
 
-    [GeneratedRegex(@"第\s*(?<e>\d{1,4})\s*(?:[-~]\s*(?<end>\d{1,4})\s*)?(?:话|話|集|回)", Options)]
+    // 第5集、第1-3話、第十二话、第一至三集。排除"第一集团""第一回忆"等普通词语。
+    [GeneratedRegex($@"第\s*(?<e>\d{{1,4}}|{ChineseDigits})\s*(?:[-~至到]\s*第?\s*(?<end>\d{{1,4}}|{ChineseDigits})\s*)?(?:[话話](?![剧劇])|集(?![团團合结結])|回(?![忆憶合归歸]))", Options)]
     private static partial Regex CjkEpisodeRegex();
 
     // OVA 3、SP01、Special - 02
@@ -83,7 +90,7 @@ public static partial class FileNameParser
     private static partial Regex BareNumberRegex();
 
     // S2、Season 2、2nd Season、第2季、第二期
-    [GeneratedRegex($@"{Before}(?:s|season[\s._\-]*)(?<s>\d{{1,3}}){After}|{Before}(?<s>\d{{1,2}})(?:st|nd|rd|th)[\s._]+season{After}|第\s*(?:(?<s>\d{{1,3}})|(?<cn>[一二三四五六七八九十]{{1,3}}))\s*[季期]", Options)]
+    [GeneratedRegex($@"{Before}(?:s|season[\s._\-]*)(?<s>\d{{1,3}}){After}|{Before}(?<s>\d{{1,2}})(?:st|nd|rd|th)[\s._]+season{After}|第\s*(?<s>\d{{1,3}}|{ChineseDigits})\s*[季期]", Options)]
     private static partial Regex SeasonRegex();
 
     // ---------- 标题与发布组 ----------
@@ -144,9 +151,9 @@ public static partial class FileNameParser
         bool special = marker is { Kind: MarkerKind.Special };
         int? season = marker?.Season;
         int titleEnd = Math.Min(marker?.Index ?? techStart, FirstBracket(text, start));
-        if (season is null && seasonMatch.Success)
+        if (season is null && Number(seasonMatch.Groups["s"]) is { } separateSeason)
         {
-            season = ReadSeason(seasonMatch);
+            season = separateSeason;
             titleEnd = Math.Min(titleEnd, seasonMatch.Index);
         }
         if (season is null)
@@ -158,6 +165,12 @@ public static partial class FileNameParser
 
         string? title = CleanTitle(name, start, titleEnd) ?? FindBracketedTitle(name, text, start);
         string? movieTitle = CleanTitle(name, start, Math.Min(techStart, FirstBracket(text, start))) ?? title;
+
+        if (qualities.Count == 0 && BareWebRegex().Match(text, titleEnd) is { Success: true } web)
+        {
+            qualities.Add(web);
+            text = MaskMatches(text, qualities);
+        }
 
         releaseGroup ??= FindTrailingGroup(name, text, titleEnd,
             LastEnd(resolutions, qualities, videoCodecs, bitDepths, audioCodecs, audioChannels));
@@ -174,9 +187,9 @@ public static partial class FileNameParser
             Quality = ReadGroupName(Choose(qualities, titleEnd), QualityNames),
             VideoCodec = ReadGroupName(Choose(videoCodecs, titleEnd), VideoCodecNames) ?? ReadGroupName(bitDepth, VideoCodecNames),
             BitDepth = bitDepth is null ? null : bitDepth.Groups["bits"].Success ? $"{bitDepth.Groups["bits"].Value}bit" : "10bit",
-            // Opus 也是普通单词（Magnum Opus），标题里的不算。
+            // 音频标签也可能是标题的一部分（Magnum Opus、Evangelion 2.0），标题里的不算。
             AudioCodec = ReadGroupName(audioCodecs.FirstOrDefault(m => m.Index >= titleEnd), AudioCodecNames),
-            AudioChannel = audioChannels.LastOrDefault()?.Value,
+            AudioChannel = audioChannels.LastOrDefault(m => m.Index >= titleEnd)?.Value,
             ReleaseGroup = releaseGroup,
             Language = language,
             BilingualLabel = bilingualLabel
@@ -185,15 +198,15 @@ public static partial class FileNameParser
     }
 
     private static readonly (string Group, string Name)[] QualityNames =
-        [("bdrip", "BDRip"), ("bd", "BD"), ("webdl", "WEBDL"), ("webrip", "WEBRip"), ("hdtv", "HDTV"), ("dvdrip", "DVDRip"), ("dvd", "DVD")];
+        [("bdrip", "BDRip"), ("bd", "BD"), ("webdl", "WEBDL"), ("webrip", "WEBRip"), ("hdtv", "HDTV"), ("tvrip", "TVRip"), ("dvdrip", "DVDRip"), ("dvd", "DVD")];
 
     private static readonly (string Group, string Name)[] VideoCodecNames =
-        [("x265", "x265"), ("x264", "x264"), ("av1", "AV1")];
+        [("x265", "x265"), ("x264", "x264"), ("av1", "AV1"), ("vp9", "VP9")];
 
     private static readonly (string Group, string Name)[] AudioCodecNames =
     [
         ("eac3", "E-AC-3"), ("ac3", "AC-3"), ("truehd", "TrueHD"), ("dts", "DTS"),
-        ("flac", "FLAC"), ("aac", "AAC"), ("opus", "OPUS"), ("mp3", "MP3")
+        ("flac", "FLAC"), ("aac", "AAC"), ("opus", "OPUS"), ("mp3", "MP3"), ("vorbis", "Vorbis"), ("pcm", "PCM")
     ];
 
     private enum MarkerKind { Regular, Special }
@@ -221,34 +234,53 @@ public static partial class FileNameParser
 
     private static Marker? ToMarker(Match match, bool rejectYears)
     {
-        int episode = Number(match.Groups["e"]);
-        int? end = match.Groups["end"].Success ? Number(match.Groups["end"]) : null;
         // 1999、2024 更可能是年份；"08-05" 这样的倒序数字不是范围。
-        if (rejectYears && episode is >= 1900 and < 2100) return null;
-        if (end <= episode) end = null;
-        return new Marker(match.Index, episode, end, match.Groups["s"].Success ? Number(match.Groups["s"]) : null);
+        if (Number(match.Groups["e"]) is not { } episode || (rejectYears && episode is >= 1900 and < 2100)) return null;
+        int? end = Number(match.Groups["end"]);
+        return new Marker(match.Index, episode, end > episode ? end : null, Number(match.Groups["s"]));
     }
 
-    private static int? ReadSeason(Match match)
-        => match.Groups["s"].Success ? Number(match.Groups["s"]) : ChineseNumber(match.Groups["cn"].Value);
-
-    private static int Number(Group group) => int.Parse(group.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture);
-
-    /// <summary>一到九十九，例如 二、十、十二、二十。</summary>
-    private static int? ChineseNumber(string value)
+    /// <summary>读取阿拉伯数字或中文数字；没有匹配到或写法不成立时返回 null。</summary>
+    private static int? Number(Group group)
     {
-        const string digits = "一二三四五六七八九";
-        int ten = value.IndexOf('十');
-        if (ten < 0) return value.Length == 1 ? digits.IndexOf(value[0]) + 1 : null;
-        if (ten > 1 || value.Length > ten + 2) return null;
-        int tens = ten == 0 ? 1 : digits.IndexOf(value[0]) + 1;
-        int ones = value.Length > ten + 1 ? digits.IndexOf(value[ten + 1]) + 1 : 0;
-        return tens * 10 + ones;
+        if (!group.Success) return null;
+        return int.TryParse(group.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int number) ? number : ChineseNumber(group.ValueSpan);
+    }
+
+    /// <summary>一到九百九十九，例如 二、十、二十三、一百零五。写法不成立（如"三一"）时返回 null。</summary>
+    private static int? ChineseNumber(ReadOnlySpan<char> value)
+    {
+        int total = 0, digit = 0, lastUnit = 1000;
+        bool zero = false;
+        foreach (char c in value)
+        {
+            int unit = c switch { '百' => 100, '十' => 10, _ => 0 };
+            if (unit > 0)
+            {
+                // 单位必须从大到小；"十"前面可以省略"一"，"百"不可以。
+                if (unit >= lastUnit || (digit == 0 && unit == 100)) return null;
+                total += Math.Max(1, digit) * unit;
+                lastUnit = unit;
+                digit = 0;
+            }
+            else if (digit > 0) return null;
+            else if (c is '零' or '〇')
+            {
+                if (lastUnit != 100 || zero) return null;
+                zero = true;
+            }
+            else digit = c == '两' ? 2 : "一二三四五六七八九".IndexOf(c) + 1;
+        }
+        // "一百五"可能指 150，也可能是漏写了"零"的 105，不猜。
+        if (lastUnit == 100 && digit > 0 && !zero) return null;
+        total += digit;
+        return total > 0 ? total : null;
     }
 
     private static string? ReadResolution(Match? match)
     {
         if (match is null) return null;
+        if (match.Groups["width"].Success) return MediaProbe.ResolutionName(Number(match.Groups["width"]), Number(match.Groups["height"]));
         if (match.Groups["k"].Success) return match.Groups["k"].Value[0] == '4' ? "2160p" : "4320p";
         return $"{match.Groups["h"].Value}p";
     }
@@ -300,7 +332,7 @@ public static partial class FileNameParser
     private static bool IsPlainText(string value)
         => !value.Contains(Mask) && HasLetter(value) && !FindEpisodeOnly().IsMatch(value);
 
-    [GeneratedRegex(@"^\s*(?:(?:s\d{1,3})?ep?\d{1,4}(?:\s*[-~]\s*e?p?\d{1,4})?|(?:ova|oad|sp)\s*\d*|第.*[话話集回季期])\s*$", Options)]
+    [GeneratedRegex(@"^\s*(?:(?:s\d{1,3})?ep?\d{1,4}(?:\s*[-~]\s*e?p?\d{1,4}|ep?\d{1,4})*|(?:ova|oad|sp)\s*\d*|第.*[话話集回季期])\s*$", Options)]
     private static partial Regex FindEpisodeOnly();
 
     private static bool HasLetter(string value) => value.Any(char.IsLetter);
@@ -330,6 +362,11 @@ public static partial class FileNameParser
     private static string MaskAll(string text, Regex regex, out List<Match> matches)
     {
         matches = regex.Matches(text).ToList();
+        return MaskMatches(text, matches);
+    }
+
+    private static string MaskMatches(string text, List<Match> matches)
+    {
         if (matches.Count == 0) return text;
         var buffer = text.ToCharArray();
         foreach (var match in matches) buffer.AsSpan(match.Index, match.Length).Fill(Mask);

@@ -23,13 +23,13 @@ public sealed record TagField(
     public static readonly TagField Resolution = new("分辨率", 7, t => t.Resolution, (t, v) => t with { Resolution = v },
         ["2160p", "1440p", "1080p", "720p", "576p", "480p"], IsTechnical: true);
     public static readonly TagField Quality = new("来源", 7, t => t.Quality, (t, v) => t with { Quality = v },
-        ["WEBDL", "WEBRip", "BD", "BDRip", "HDTV", "DVD", "DVDRip"], IsTechnical: true);
+        ["WEBDL", "WEBRip", "BD", "BDRip", "HDTV", "TVRip", "DVD", "DVDRip"], IsTechnical: true);
     public static readonly TagField VideoCodec = new("视频编码", 8, t => t.VideoCodec, (t, v) => t with { VideoCodec = v },
         ["x264", "x265", "AV1", "VP9"], IsTechnical: true);
     public static readonly TagField BitDepth = new("色深", 6, t => t.BitDepth, (t, v) => t with { BitDepth = v },
         ["8bit", "10bit", "12bit"], IsTechnical: true);
     public static readonly TagField AudioCodec = new("音频编码", 8, t => t.AudioCodec, (t, v) => t with { AudioCodec = v },
-        ["AAC", "FLAC", "AC-3", "E-AC-3", "TrueHD", "DTS", "OPUS", "MP3"], IsTechnical: true);
+        ["AAC", "FLAC", "AC-3", "E-AC-3", "TrueHD", "DTS", "OPUS", "MP3", "Vorbis", "PCM"], IsTechnical: true);
     public static readonly TagField AudioChannel = new("声道", 5, t => t.AudioChannel, (t, v) => t with { AudioChannel = v },
         ["2.0", "2.1", "5.1", "6.1", "7.1"], IsTechnical: true);
 
