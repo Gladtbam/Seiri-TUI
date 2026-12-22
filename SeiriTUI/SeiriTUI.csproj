@@ -18,7 +18,9 @@
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="Terminal.Gui" Version="2.5.0" />
+    <!-- Terminal.Gui 2.6.0 间接引用的 11.0.0 有高危漏洞（CVE-2026-128145、CVE-2026-136570），等它更新依赖后即可删除 -->
+    <PackageReference Include="System.Text.Json" Version="11.0.1" />
+    <PackageReference Include="Terminal.Gui" Version="2.6.0" />
   </ItemGroup>
 
 </Project>
