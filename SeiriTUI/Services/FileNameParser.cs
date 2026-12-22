@@ -20,14 +20,19 @@ public static partial class FileNameParser
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private const string Before = "(?<![a-z0-9])";
     private const string After = "(?![a-z0-9])";
+    private const string Inside = "(?<=[^a-z0-9])"; // 与 Before 相同，但不能在开头：8-Bit Christmas、Opus 是片名
+    private const string Separator = @"[\s._\-]";
     private const string ChineseDigits = "[一二三四五六七八九十百零〇两]{1,5}";
+    private const string EastAsian = @"[\p{IsCJKUnifiedIdeographs}\p{IsHiragana}\p{IsKatakana}]";
 
     // ---------- 技术标签 ----------
 
-    [GeneratedRegex($@"{Before}(?:(?<width>\d{{3,4}})x(?<height>\d{{3,4}})|(?<h>4320|2160|1440|1080|720|576|480)[pi]|(?<k>[48]k)){After}", Options)]
+    // 1080p、1080p60、HD1080P、1920x1080、4K、HD1080、[1080 HEVC]。HD、BD 这类前缀不算在内，留给来源识别。
+    [GeneratedRegex($@"{Before}(?:(?<width>\d{{3,4}})x(?<height>\d{{3,4}})[pi]?|(?<k>[48]k)){After}|(?<={Before}(?:[fu]?hd|bd|web)?)(?<h>4320|[12]\d{{3}}|[3-9]\d{{2}})[pi](?:\d{{2,3}}(?:fps)?)?{After}|(?:(?<={Before}hd)(?<h>1080|720){After}|(?<=[\[(]\s*)(?<h>2160|1080|720|480)(?=\s+(?!end|fin)[a-z]))", Options)]
     private static partial Regex ResolutionRegex();
 
-    [GeneratedRegex($@"{Before}(?:(?<bdrip>bd-?rip)|(?<bd>blu-?ray|bd-?remux|bd)|(?<webdl>web-?dl)|(?<webrip>web-?rip)|(?<hdtv>hdtv(?:rip)?)|(?<tvrip>tv-?rip)|(?<dvdrip>dvd-?rip)|(?<dvd>dvd)){After}", Options)]
+    // 括号里的 [WEB]、[Web 1080p] 一定是来源；不在括号里的见 BareWebRegex。
+    [GeneratedRegex($@"{Before}(?:(?<bdrip>(?:uhd-?)?b[dr]{Separator}?rip)|(?<bd>blu{Separator}?ray|(?:uhd-?)?bd(?:-?(?:remux|mv|iso|box))?)|(?<webdl>web{Separator}?dl)|(?<webrip>web{Separator}?rip)|(?<hdtv>u?hdtv(?:rip)?)|(?<tvrip>tv-?rip)|(?<dvdrip>dvd-?rip)|(?<dvd>dvd(?:-?(?:remux|iso|box))?)|(?<=[\[(]\s*)(?<webdl>web)(?=\s*[\])]|[\s._]+\u0001)){After}", Options)]
     private static partial Regex QualityRegex();
 
     // 单独的 WEB（Scene 命名里指 WEB-DL）也可能是标题里的单词，如 Charlotte's Web，所以只在标题之后查找，
@@ -35,68 +40,119 @@ public static partial class FileNameParser
     [GeneratedRegex(@"(?<![a-zA-Z0-9])(?<webdl>WEB|(?<=\u0001[\s._\-](?:[a-zA-Z0-9]{2,5}[\s._\-])?)[wW]eb)(?![a-zA-Z0-9])", RegexOptions.CultureInvariant)]
     private static partial Regex BareWebRegex();
 
-    [GeneratedRegex($@"{Before}(?:(?<x265>[xh]\.?265|hevc)|(?<x264>[xh]\.?264|avc)|(?<av1>av1)|(?<vp9>vp-?9)){After}", Options)]
+    // 索引站改名时常把点换成空格，所以也接受 "H 264"。
+    [GeneratedRegex($@"{Inside}(?:(?<x265>[xh][\s._]?265|hevc)|(?<x264>[xh][\s._]?264|avc)|(?<av1>av1)|(?<vp9>vp-?9)){After}", Options)]
     private static partial Regex VideoCodecRegex();
 
-    [GeneratedRegex($@"{Before}(?:(?<bits>8|10|12)-?bits?|(?:yuv)?4[024]{{2}}p(?<bits>8|10|12)|(?<x265>ma10p|main10)|(?<x264>hi10p|high10)|p(?<bits>8|10)){After}", Options)]
+    // "10 bit" 中间是空格或点时，前面必须也是技术标签（HEVC 10 bit），否则可能是标题。
+    [GeneratedRegex($@"{Inside}(?:(?<bits>8|10|12)-?bits?|(?<=\u0001[\s._\-\[(]*)(?<bits>8|10|12)[\s._]bits?|(?:yuv)?4[024]{{2}}p(?<bits>8|10|12)|(?<x265>ma(?:444-)?10p|main[\s._\-]?10)|(?<x264>hi10p?|high[\s._\-]?10)|p(?<bits>8|10)){After}", Options)]
     private static partial Regex BitDepthRegex();
 
     // 音频编码后常直接跟声道数，如 AAC2.0、DDP5.1，所以末尾只排除字母。
-    [GeneratedRegex($@"{Before}(?:(?<eac3>e-?ac-?3|ddp|dd\+)|(?<ac3>ac-?3)|(?<truehd>truehd)|(?<dts>dts(?:-hd)?(?:[\s.]?ma)?)|(?<flac>flac)|(?<aac>aac)|(?<opus>opus)|(?<mp3>mp3)|(?<vorbis>vorbis)|(?<pcm>l?pcm))(?:x\d+)?(?![a-z])", Options)]
+    // VCB-Studio 用 "x265_2flac" 表示两条音轨。
+    // DD 只有后面跟着声道数时才是 Dolby Digital；DDP、DDPA（带 Atmos）是 Dolby Digital Plus。
+    [GeneratedRegex($@"{Inside}\d?(?:(?<eac3>e-?ac-?3|ddpa?|dd\+)|(?<ac3>ac-?3|dd(?=[\s.]?[1-7][\s.][01](?!\d)))|(?<truehd>true-?hd)|(?<dts>dts(?:-?hd)?(?:[\s.\-]?(?:(?:ma|hra?|es)(?![a-z])|x(?![a-z0-9])))?)|(?<flac>flac)|(?<aac>aac)|(?<opus>opus)|(?<mp3>mp3)|(?<vorbis>vorbis)|(?<pcm>l?pcm))(?:x\d+)?(?![a-z])", Options)]
     private static partial Regex AudioCodecRegex();
 
-    [GeneratedRegex(@"(?<!\d|\d\.)(?:7\.1|6\.1|5\.1|2\.1|2\.0)(?!\d|\.\d)", Options)]
+    // 5.1、6ch，以及紧跟在音频编码后的 "5 1"（点被换成了空格）
+    [GeneratedRegex($@"(?<!\d|\d\.)(?:7\.1|6\.1|5\.1|2\.1|2\.0|1\.0)(?!\d|\.\d)|{Before}(?<count>[1268])ch{After}|(?<=\u0001[\s.]?)(?<main>[1-7])\s(?<sub>[01])(?!\d)", Options)]
     private static partial Regex AudioChannelRegex();
 
-    // 没有对应命名参数、但同样不属于标题的内容：CRC 校验码、内封字幕数量、容器名。
-    [GeneratedRegex($@"\[[0-9a-f]{{8}}\]|{Before}(?:srt|ass|pgs|sub)x\d+{After}|\[(?:mp4|mkv|ass|srt|v\d|fin|end)\]", Options)]
+    // 没有对应命名参数、但同样不属于标题的内容：CRC 校验码、内封字幕数量、帧率、容器名，以及日期（其中的数字不是集数）。
+    [GeneratedRegex($@"[\[(](?:[0-9a-f]{{8}}|\d{{6}})[\])]|{Before}(?:srt|ass|pgs|sub)x\d+{After}|{Before}\d{{2,3}}(?:\.\d+)?\s?fps{After}|\[(?:mp4|mkv|ass|srt|v\d|fin|end)\]|(?<!\d)(?:19|20)\d\d(?<sep>[.\-_])(?:0[1-9]|1[0-2])\k<sep>(?:0[1-9]|[12]\d|3[01])(?!\d)", Options)]
     private static partial Regex NoiseRegex();
 
     // ---------- 季集标记 ----------
 
-    // S01E02、S01E01-E03、S01E01E02E03、S01E01-03。连写多集时 end 取最后一个。
-    [GeneratedRegex($@"{Before}s(?<s>\d{{1,3}})[\s._\-]*ep?[\s._\-]*(?<e>\d{{1,4}})(?!\d)(?:v\d+)?(?:(?:\s*[-~]?\s*(?:s\d{{1,3}})?ep?(?<end>\d{{1,4}})(?!\d))+|[-~](?<end>\d{{1,4}}){After})?", Options)]
+    // 多集的后半部分：E01-E03、E01E02、E01 & E02、E01.E02。只用空格或点隔开时要求至少两位数，避免把 "S01E01 E3 Special" 当成多集。
+    private const string NextEpisode =
+        @"(?:(?:\s*[-~&+]\s*(?:s\d{1,4})?ep?(?<end>\d{1,4})|(?:s\d{1,4})?ep?(?<end>\d{1,4})|[\s._]+(?:s\d{1,4})?ep?(?<end>\d{2,4}))(?!\d))+";
+
+    // S01E02、S01E01-E03、S01E01E02E03、S01E01-03、S2024E05。连写多集时 end 取最后一个。
+    [GeneratedRegex($@"{Before}s(?<s>\d{{1,4}}){Separator}*ep?{Separator}*(?<e>\d{{1,4}})(?!\d)(?:v\d+)?(?:{NextEpisode}|[-~&+](?<end>\d{{1,4}}){After})?", Options)]
     private static partial Regex SeasonEpisodeRegex();
 
-    [GeneratedRegex($@"{Before}(?<s>\d{{1,2}})x(?<e>\d{{2,3}}){After}", Options)]
+    // 1x05、1x05-06、1x05-1x06
+    [GeneratedRegex($@"{Before}(?<s>\d{{1,2}})x(?<e>\d{{2,3}})(?:v\d+)?(?:[-~](?:\d{{1,2}}x)?(?<end>\d{{2,3}}))?{After}", Options)]
     private static partial Regex CrossRegex();
 
     // E05、EP05、Episode 05，可带范围或连写多集（E01-E03、E01E02）
-    [GeneratedRegex($@"{Before}(?:e|(?:episode|ep)[\s._\-]*)(?<e>\d{{1,4}})(?!\d)(?:v\d+)?(?:(?:ep?(?<end>\d{{1,4}})(?!\d))+|\s*[-~]\s*(?:episode|ep?)?[\s._]*(?<end>\d{{1,4}}){After})?", Options)]
+    [GeneratedRegex($@"{Before}(?:e|(?:episodes?|eps?){Separator}*)(?<e>\d{{1,4}})(?!\d)(?:v\d+)?(?:{NextEpisode}|\s*[-~]\s*(?:episode|ep?)?[\s._]*(?<end>\d{{1,4}}){After})?", Options)]
     private static partial Regex EpisodeRegex();
 
-    // 第5集、第1-3話、第十二话、第一至三集。排除"第一集团""第一回忆"等普通词语。
-    [GeneratedRegex($@"第\s*(?<e>\d{{1,4}}|{ChineseDigits})\s*(?:[-~至到]\s*第?\s*(?<end>\d{{1,4}}|{ChineseDigits})\s*)?(?:[话話](?![剧劇])|集(?![团團合结結])|回(?![忆憶合归歸]))", Options)]
+    // 第5集、第1-3話、第十二话、第一至三集、05话。排除"第一集团""第一回忆"等普通词语，以及表示总数的"全12集""更新至12集"。
+    private const string EpisodeUnit = "(?:[话話](?![剧劇])|集(?![团團合结結]))";
+    [GeneratedRegex($@"第\s*(?<e>\d{{1,4}}|{ChineseDigits})\s*(?:[-~至到]\s*第?\s*(?<end>\d{{1,4}}|{ChineseDigits})\s*)?(?:{EpisodeUnit}|回(?![忆憶合归歸]))|(?<!\d|\d[.\-~]|[全共至到]\s*)(?<e>\d{{1,4}})(?:[-~](?<end>\d{{1,4}}))?\s*{EpisodeUnit}", Options)]
     private static partial Regex CjkEpisodeRegex();
 
-    // OVA 3、SP01、Special - 02
-    [GeneratedRegex($@"{Before}(?:ova|oad|sp|specials?)[\s._\-]*(?<e>\d{{1,3}})(?:v\d+)?{After}", Options)]
+    // OVA 3、SP01、Special - 02。"S1 + OVA2" 是合集说明，不算。
+    [GeneratedRegex($@"{Before}(?<![+,]\s*)(?:ova|oad|sp|specials?){Separator}*(?<e>\d{{1,3}})(?:v\d+)?{After}", Options)]
     private static partial Regex SpecialEpisodeRegex();
 
     // 不带集号的特别篇。sp/special 可能是普通单词，只有单独在括号里时才算。
-    [GeneratedRegex($@"{Before}(?:ova|oad){After}|\[\s*(?:sp|specials?)\s*\]", Options)]
+    [GeneratedRegex($@"{Before}(?<![+,]\s*)(?:ova|oad){After}|\[\s*(?:sp|specials?)\s*\]", Options)]
     private static partial Regex SpecialMarkerRegex();
 
-    // " - 05"、" - 01-03"
-    [GeneratedRegex(@"(?<=\s)-\s*(?<e>\d{1,4})(?:v\d+)?(?:[-~](?<end>\d{1,4})(?:v\d+)?)?(?=$|[\s\[\](_\u0001]|\.(?!\d))", Options)]
+    // " - 05"、" - 01-03"、"_-_05"。"[01 - 50]" 是范围，见 BracketedNumberRegex。
+    [GeneratedRegex(@"(?<=[\s_])(?<!\[\s*\d{1,4}\s)-[\s_]*(?<e>\d{1,4})(?:v\d+)?(?:[-~](?<end>\d{1,4})(?:v\d+)?)?(?=$|[\s\[\](_\u0001]|\.(?!\d))", Options)]
     private static partial Regex DashedNumberRegex();
 
-    // [05]、[01-12]、[13 END]
-    [GeneratedRegex(@"\[\s*(?<e>\d{1,4})(?:v\d+)?(?:\s*[-~]\s*(?<end>\d{1,4})(?:v\d+)?)?(?:[\s_\-]*(?:end|fin|完))?\s*\]", Options)]
+    // [05]、[01-12]、[13 END]、[01+]、[27(副标题)]、[01-12TV全集+SP]
+    [GeneratedRegex(@"\[\s*(?<e>\d{1,4})(?:v\d+)?(?:\s*[-~]\s*(?<end>\d{1,4})(?:v\d+)?)?(?:[\s_\-+&]*(?:end|fin|完结|完|tv|全集|合集|sp|ova|oad|特典映像))*\+?\s*(?:\([^()\[\]]*\)\s*)?\]", Options)]
     private static partial Regex BracketedNumberRegex();
 
-    // 前后有分隔符的独立数字，排除 12.5 这样的小数
-    [GeneratedRegex(@"(?<![^\s._\-\[(~])(?<!\d\.)(?<e>\d{1,4})(?:v\d+)?(?:[-~](?<end>\d{1,4})(?:v\d+)?)?(?![^\s._\-\])~\u0001])(?!\.\d)", Options)]
+    // #05、#01-#12
+    [GeneratedRegex(@"#\s?(?<e>\d{1,4})(?!\d|\.\d)(?:[-~]#?(?<end>\d{1,4})(?!\d))?", Options)]
+    private static partial Regex HashNumberRegex();
+
+    // 前后有分隔符的独立数字，两三位数字也可以直接跟在汉字或假名后面（某剧05）。
+    // 排除 12.5 这样的小数、Part 2、Vol.1、No. 8、片名末尾单独的 0，以及 100-nin、29-sai 这样的词。
+    // 单个数字后面紧跟文字括号时是片名的一部分（Yuru Yuri 2 [Art Design01]、Show 2 [OVA]）；集数通常写成 02。
+    [GeneratedRegex($@"(?:(?<![^\s._\-\[(~])|(?<={EastAsian})(?=\d{{2,3}}(?!\d)))(?<!\d\.|{Before}(?:part|vol|volume|cour|movie|disc){Separator}*|{Before}no\.\s?)(?!0(?!\d)|(?-i:[1-9]\d*-[a-z])|\d\s*\[[^\[\]\u0001]*\p{{L}}[^\[\]\u0001]*\])(?<e>\d{{1,4}})(?:v\d+)?(?:[-~](?<end>\d{{1,4}})(?:v\d+)?)?(?![^\s._\-\])~\u0001])(?!\.\d)", Options)]
     private static partial Regex BareNumberRegex();
 
-    // S2、Season 2、2nd Season、第2季、第二期
-    [GeneratedRegex($@"{Before}(?:s|season[\s._\-]*)(?<s>\d{{1,3}}){After}|{Before}(?<s>\d{{1,2}})(?:st|nd|rd|th)[\s._]+season{After}|第\s*(?<s>\d{{1,3}}|{ChineseDigits})\s*[季期]", Options)]
+    // [12.5]、" - 12.5"：总集篇等插播内容，没有对应的整数集号。
+    [GeneratedRegex(@"(?<=\[\s*|[\s_]-[\s_]*)\d{1,4}\.\d{1,2}(?!\d)", Options)]
+    private static partial Regex DecimalNumberRegex();
+
+    // 片名之后的括号里是花絮，其中的数字不是集数：[NCOP01]、[NCED04_EP07]、[Menu01_2]、[Character PV 01]、[EP01-06 Summary]。
+    // 以数字开头的 [24(NCED Ver.)] 是正片的另一个版本，不算。
+    [GeneratedRegex($@"^(?!\s*\d).*{Before}(?:(?:(?:nc)?(?:op|ed)|pv|cm|iv|mv|previews?|trailers?|teasers?|spots?|interviews?|collections?|creditless|eyecatch(?:es)?|making|karaoke|songs?|mini|events?|stage|drama|radio|digest|summary)(?![a-z])|menu|comment)", Options)]
+    private static partial Regex ExtraRegex();
+
+    // 其他"名称 + 编号"也是花絮（[Liella no Uta 01]、[Art Design01]），除非名称本身表示季集或版本（[EP05]、[S2 05]、[TV 05]、[BOX1]）。
+    [GeneratedRegex($@"^\s*(?!(?:s|season|ep?|eps?|episodes?|tv|ova|oad|sp|specials?|part|vol|volume|box|disc|ver|version){Separator}*\d|第)\p{{L}}.*\d{{1,3}}(?:[-~]\d{{1,3}})?\s*(?:\([^()]*\)\s*)?$", Options)]
+    private static partial Regex NumberedExtraRegex();
+
+    // 综艺的"第5期"是集数，动画的"第二期"是季。没有其他集数写法、用阿拉伯数字且不是花絮时才当作集数。
+    [GeneratedRegex($@"第\s*(?<e>\d{{1,4}})\s*期(?!.*{Before}(?:nc(?:op|ed)|op|ed|pv|cm|menu)(?![a-z]))", Options)]
+    private static partial Regex IssueRegex();
+
+    // S2、Season 2、2nd Season、Second Season、"Darkness 2nd [01]"、第2季、第二期、2期，以及合集的 S1-S3
+    [GeneratedRegex($@"{Before}(?:s|season{Separator}*)(?<s>\d{{1,3}})(?:[-+~](?:s\d{{1,2}}|[1-9](?!\d)))?{After}|{Before}(?<s>\d{{1,2}}(?=st|nd|rd|th)|first|second|third|fourth|fifth)(?:st|nd|rd|th)?[\s._\-]+season{After}|{Before}(?<s>[2-9])(?:nd|rd|th)(?=\s*(?:\[|-\s))|第\s*(?<s>\d{{1,3}}|{ChineseDigits})\s*[季期]|(?<![\d全共第])(?<s>[2-9])期", Options)]
     private static partial Regex SeasonRegex();
 
     // ---------- 标题与发布组 ----------
 
-    [GeneratedRegex(@"^\s*\[([^\[\]]+)\]\s*(?:★[^★]*★)?")]
+    // 下载站加在最前面的网址，如 "www.example.com - "、"[某某网www.example.com]"，既不是标题也不是发布组。
+    [GeneratedRegex($@"^\s*(?:\[(?:[^\[\]]*www\.[^\[\]]*|\s*[\w\-]+\.(?:com|net|org|cc|vip|xyz)\s*)\]|[^\s\[\]._\-]*(?<![a-z0-9])www\.[\w\-]+\.[a-z]{{2,6}}){Separator}*(?=.)", Options)]
+    private static partial Regex SitePrefixRegex();
+
+    // 年份与技术标签之间的版本、平台说明（The Matrix 1999 PROPER 1080p），不属于片名。
+    // 前面必须有年份，因此可以放心使用 MAX、NF 这样的短标识。
+    [GeneratedRegex($@"(?<=(?:19|20)\d\d[\s._\-)\]]+)(?:(?:amzn|nf|dsnp|hmax|max|atvp|hulu|pcok|pmtp|cr|it|stan|baha|b-global|uhd|[fu]?hd|hq|hdr(?:10)?(?:\+|p|plus)?|dv|dovi|sdr|hlg|remux|proper|repack\d?|rerip|internal|limited|multi|dual(?:[\s._\-]audio)?|国语|國語|粤语|粵語|国粤双语){After}[\s._\-(\[]*)+$", Options)]
+    private static partial Regex ReleaseFlagsRegex();
+
+    // 开头的发布组。前面可能还有只含技术标签或日期的括号，如 "[1080P][DBD-Raws]"、"[Group][WEB][1080p] Show"，一并跳过。
+    [GeneratedRegex(@"^(?:\s*(?:\[[\s_\u0001]+\]|\u0001+))*(?:\s*(?<group>\[([^\[\]]+)\])\s*(?:★[^★]*★)?(?:\s*\[[\s_\u0001]+\])*)?")]
     private static partial Regex LeadingBracketRegex();
+
+    [GeneratedRegex(@"\s-(?![\s\-])(?:(?!\s-).)*[^\s\-]-$")]
+    private static partial Regex DashedSubtitleRegex();
+
+    // 连续两个以上的技术标签
+    [GeneratedRegex(@"\u0001+[\s._\-]+\u0001+")]
+    private static partial Regex TagRunRegex();
 
     [GeneratedRegex(@"\[([^\[\]]+)\]")]
     private static partial Regex BracketRegex();
@@ -104,7 +160,8 @@ public static partial class FileNameParser
     [GeneratedRegex(@"\[([^\[\]]+)\]$")]
     private static partial Regex TrailingBracketRegex();
 
-    [GeneratedRegex(@"-([\p{L}\p{N}][\p{L}\p{N}&@_+ \-]*)$")]
+    // "-VARYG"、"-VARYG (别名, Multi-Subs)"、" - mawen1250&VCB-Studio"。横线后有空格时可能是单集标题，所以要求含有 & 或 -。
+    [GeneratedRegex(@"-(?:\s(?=\S+[&\-]\S+$))?([\p{L}\p{N}][\p{L}\p{N}&@_+ \-]*)(?:\s\(.*\))?$")]
     private static partial Regex TrailingDashGroupRegex();
 
     [GeneratedRegex(@"(?<!\d)\.|\.(?!\d)")]
@@ -116,10 +173,10 @@ public static partial class FileNameParser
     public static ParsedName Parse(string fileName, MediaKind kind)
     {
         string original = Path.GetFileNameWithoutExtension(fileName);
-        string name = NormalizeSymbols(original);
+        string name = SitePrefixRegex().Replace(NormalizeSymbols(original), "");
         string text = name;
 
-        text = MaskAll(text, NoiseRegex(), out _);
+        text = MaskAll(text, NoiseRegex(), out var noise);
         text = MaskAll(text, ResolutionRegex(), out var resolutions);
         text = MaskAll(text, QualityRegex(), out var qualities);
         text = MaskAll(text, VideoCodecRegex(), out var videoCodecs);
@@ -134,37 +191,50 @@ public static partial class FileNameParser
             text = text[..contentEnd].PadRight(text.Length, Mask);
         }
 
-        int techStart = FirstIndex(contentEnd, resolutions, qualities, videoCodecs, bitDepths, audioCodecs);
-
         // 开头的方括号是发布组，除非里面只有数字或技术标签。
         int start = 0;
         string? releaseGroup = null;
         var leading = LeadingBracketRegex().Match(text);
-        if (leading.Success && HasLetter(leading.Groups[1].Value))
+        if (HasLetter(leading.Groups[1].Value))
         {
             releaseGroup = Slice(name, leading.Groups[1]).Trim();
             start = leading.Length;
         }
+        else start = leading.Groups["group"].Success ? leading.Groups["group"].Index : leading.Length;
 
-        var marker = FindEpisode(text, start, techStart);
-        var seasonMatch = SeasonRegex().Match(text, start);
+        noise.RemoveAll(m => name[m.Index] is not ('[' or '(')); // 日期等可能是片名的一部分，带括号的校验码不是
+        int techStart = FirstIndex(start, contentEnd, noise, resolutions, qualities, videoCodecs, bitDepths, audioCodecs);
+        if (ReleaseFlagsRegex().Match(text[..techStart]) is { Success: true } flags && flags.Index > start) techStart = flags.Index;
+        var seasons = SeasonRegex().Matches(text, start).ToList();
+        var marker = FindEpisode(text, start, techStart, seasons);
         bool special = marker is { Kind: MarkerKind.Special };
-        int? season = marker?.Season;
-        int titleEnd = Math.Min(marker?.Index ?? techStart, FirstBracket(text, start));
-        if (season is null && Number(seasonMatch.Groups["s"]) is { } separateSeason)
+        // 特别篇统一归入第 0 季，否则 "S2 [SP01]" 会与第 2 季第 1 集重名。
+        int? season = special ? 0 : marker?.Season;
+        int titleLimit = text.Length;
+        // "10-bit 1080p HEVC BDRip [S1-S3 + OVA]"：季集写在一串技术标签之后，片名到标签为止。
+        if (TagRunRegex().Match(text, start) is { Success: true } run) titleLimit = run.Index;
+        int bracket = FirstBracket(text, start, Math.Min(marker?.Index ?? techStart, seasons.FirstOrDefault()?.Index ?? text.Length));
+        int titleEnd = Math.Min(Math.Min(marker?.Index ?? techStart, titleLimit), bracket);
+        // "Show - 26 (S01E26)"：同一集写了两次，片名到第一次为止。
+        if (DashedNumberRegex().Match(text, start) is { Success: true } dashed && Number(dashed.Groups["e"]) == marker?.Episode)
+            titleEnd = Math.Min(titleEnd, dashed.Index);
+        // "第5期"已经当作集数时，不再当作季。
+        if (seasons.FirstOrDefault() is { } seasonMatch && seasonMatch.Index != marker?.Index && Number(seasonMatch.Groups["s"]) is { } separateSeason)
         {
-            season = separateSeason;
-            titleEnd = Math.Min(titleEnd, seasonMatch.Index);
+            // "某剧.第一季.S01E05"：以集数标记里的季为准，但片名同样到"第一季"为止。
+            if (season is null || CleanTitle(name, start, seasonMatch.Index) is not null) titleEnd = Math.Min(titleEnd, seasonMatch.Index);
+            season ??= separateSeason;
         }
-        if (season is null)
+        if (marker?.Season is null && SpecialMarkerRegex().Match(text, start) is { Success: true } specialMarker)
         {
-            var specialMarker = SpecialMarkerRegex().Match(text, start);
-            if (special || specialMarker.Success) season = 0;
-            if (specialMarker.Success) titleEnd = Math.Min(titleEnd, specialMarker.Index);
+            season = 0;
+            titleEnd = Math.Min(titleEnd, specialMarker.Index);
         }
 
-        string? title = CleanTitle(name, start, titleEnd) ?? FindBracketedTitle(name, text, start);
-        string? movieTitle = CleanTitle(name, start, Math.Min(techStart, FirstBracket(text, start))) ?? title;
+        string? title = CleanTitle(name, start, titleEnd);
+        // "★剧场版[片名]"：括号前只有分类说明时，片名在括号里。
+        if (title is null || LabelRegex().IsMatch(title.Trim('★', ' '))) title = FindBracketedTitle(name, text, start) ?? title;
+        string? movieTitle = CleanTitle(name, start, Math.Min(techStart, bracket)) ?? title;
 
         if (qualities.Count == 0 && BareWebRegex().Match(text, titleEnd) is { Success: true } web)
         {
@@ -189,7 +259,7 @@ public static partial class FileNameParser
             BitDepth = bitDepth is null ? null : bitDepth.Groups["bits"].Success ? $"{bitDepth.Groups["bits"].Value}bit" : "10bit",
             // 音频标签也可能是标题的一部分（Magnum Opus、Evangelion 2.0），标题里的不算。
             AudioCodec = ReadGroupName(audioCodecs.FirstOrDefault(m => m.Index >= titleEnd), AudioCodecNames),
-            AudioChannel = audioChannels.LastOrDefault(m => m.Index >= titleEnd)?.Value,
+            AudioChannel = ReadChannel(audioChannels.LastOrDefault(m => m.Index >= titleEnd)),
             ReleaseGroup = releaseGroup,
             Language = language,
             BilingualLabel = bilingualLabel
@@ -214,22 +284,59 @@ public static partial class FileNameParser
     private sealed record Marker(int Index, int Episode, int? EpisodeEnd, int? Season = null, MarkerKind Kind = MarkerKind.Regular);
 
     /// <summary>按可靠程度依次尝试各种集数写法，越明确的写法越优先。</summary>
-    private static Marker? FindEpisode(string text, int start, int techStart)
+    private static Marker? FindEpisode(string text, int start, int techStart, List<Match> seasons)
     {
+        text = MaskExtras(text, start, out bool isExtra);
         if (First(SeasonEpisodeRegex()) is { } seasonEpisode) return seasonEpisode;
         if (First(CrossRegex()) is { } cross) return cross;
         if (First(CjkEpisodeRegex()) is { } cjk) return cjk;
-        if (First(SpecialEpisodeRegex()) is { } special) return special with { Kind = MarkerKind.Special };
+        if (First(SpecialEpisodeRegex()) is { } special)
+        {
+            // "SP1 [02]"：SP1 是这一组特别篇的名称，集数在后面的括号里。
+            var inner = First(BracketedNumberRegex(), rejectYears: true);
+            if (inner is null && isExtra) return null; // "SP1 [NCOP]"
+            if (inner?.Index > special.Index) special = special with { Episode = inner.Episode, EpisodeEnd = inner.EpisodeEnd };
+            return special with { Kind = MarkerKind.Special };
+        }
         if (First(EpisodeRegex()) is { } episode) return episode;
         if (First(DashedNumberRegex(), rejectYears: true) is { } dashed) return dashed;
         if (First(BracketedNumberRegex(), rejectYears: true) is { } bracketed) return bracketed;
+        if (First(HashNumberRegex()) is { } hash) return hash;
+
+        // 花絮和 12.5 这样的插播集没有集数，剩下的数字只会是片名的一部分（Otoko 2 [NCOP]）。
+        if (isExtra || DecimalNumberRegex().IsMatch(text, start)) return null;
 
         // 只剩独立数字时取最靠右的一个（标题里也可能有数字），并优先看技术标签之前的部分。
-        var bare = BareNumberRegex().Matches(text, start).Select(m => ToMarker(m, rejectYears: true)).OfType<Marker>().ToList();
-        return bare.LastOrDefault(m => m.Index < techStart) ?? bare.LastOrDefault();
+        // 季标记里的数字，以及它前面的数字（Mob Psycho 100 S2）都不是集数。
+        var bare = BareNumberRegex().Matches(text, start)
+            .Where(m => seasons.Count == 0 || (m.Index > seasons[0].Index && !seasons.Exists(s => m.Index >= s.Index && m.Index < s.Index + s.Length)))
+            .Select(m => ToMarker(m, rejectYears: true)).OfType<Marker>().ToList();
+        return bare.LastOrDefault(m => m.Index < techStart) ?? bare.LastOrDefault() ?? First(IssueRegex());
 
         Marker? First(Regex regex, bool rejectYears = false)
             => regex.Matches(text, start).Select(m => ToMarker(m, rejectYears)).OfType<Marker>().FirstOrDefault();
+    }
+
+    /// <summary>遮盖片名之后写着花絮名称的括号，见 <see cref="ExtraRegex"/>。</summary>
+    private static string MaskExtras(string text, int start, out bool found)
+    {
+        found = false;
+        int first = text.IndexOf('[', start);
+        if (first < 0) return text;
+        // 片名可能在括号外，也可能是第一个括号（[字幕组][剧名][01]）。
+        // 技术标签之后的括号多半是发布组或备注，不再按"名称 + 编号"判断。
+        bool techSeen = false;
+        bool titleSeen = text.AsSpan(start, first - start).ContainsAnyExcept(' ', '★', Mask);
+        var extras = new List<Match>();
+        foreach (Match match in BracketRegex().Matches(text, first))
+        {
+            string content = match.Groups[1].Value;
+            if (!titleSeen) titleSeen = IsPlainText(content);
+            else if (ExtraRegex().IsMatch(content) || (!techSeen && NumberedExtraRegex().IsMatch(content))) extras.Add(match);
+            techSeen |= titleSeen && content.Contains(Mask);
+        }
+        found = extras.Count > 0;
+        return MaskMatches(text, extras);
     }
 
     private static Marker? ToMarker(Match match, bool rejectYears)
@@ -237,15 +344,23 @@ public static partial class FileNameParser
         // 1999、2024 更可能是年份；"08-05" 这样的倒序数字不是范围。
         if (Number(match.Groups["e"]) is not { } episode || (rejectYears && episode is >= 1900 and < 2100)) return null;
         int? end = Number(match.Groups["end"]);
+        if (end is >= 1900 and < 2100 && episode < 1900) end = null;
         return new Marker(match.Index, episode, end > episode ? end : null, Number(match.Groups["s"]));
     }
 
-    /// <summary>读取阿拉伯数字或中文数字；没有匹配到或写法不成立时返回 null。</summary>
+    /// <summary>读取阿拉伯数字、中文数字或英文序数；没有匹配到或写法不成立时返回 null。</summary>
     private static int? Number(Group group)
     {
         if (!group.Success) return null;
-        return int.TryParse(group.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int number) ? number : ChineseNumber(group.ValueSpan);
+        return int.TryParse(group.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int number)
+            ? number
+            : EnglishOrdinal(group.Value) ?? ChineseNumber(group.ValueSpan);
     }
+
+    private static int? EnglishOrdinal(string value) => value.ToLowerInvariant() switch
+    {
+        "first" => 1, "second" => 2, "third" => 3, "fourth" => 4, "fifth" => 5, _ => null
+    };
 
     /// <summary>一到九百九十九，例如 二、十、二十三、一百零五。写法不成立（如"三一"）时返回 null。</summary>
     private static int? ChineseNumber(ReadOnlySpan<char> value)
@@ -282,7 +397,18 @@ public static partial class FileNameParser
         if (match is null) return null;
         if (match.Groups["width"].Success) return MediaProbe.ResolutionName(Number(match.Groups["width"]), Number(match.Groups["height"]));
         if (match.Groups["k"].Success) return match.Groups["k"].Value[0] == '4' ? "2160p" : "4320p";
-        return $"{match.Groups["h"].Value}p";
+        // 裁掉黑边后的高度（734p、816p）归到对应的档位。
+        string height = match.Groups["h"].Value;
+        return height is "4320" or "2160" or "1440" or "1080" or "720" or "576" or "540" or "480" or "360"
+            ? $"{height}p"
+            : MediaProbe.ResolutionName(1, int.Parse(height, CultureInfo.InvariantCulture));
+    }
+
+    private static string? ReadChannel(Match? match)
+    {
+        if (match is null) return null;
+        if (match.Groups["main"].Success) return $"{match.Groups["main"].Value}.{match.Groups["sub"].Value}";
+        return match.Groups["count"].Success ? match.Groups["count"].Value switch { "1" => "1.0", "2" => "2.0", "6" => "5.1", _ => "7.1" } : match.Value;
     }
 
     private static string? ReadGroupName(Match? match, (string Group, string Name)[] names)
@@ -301,10 +427,17 @@ public static partial class FileNameParser
     {
         if (end <= start) return null;
         string title = name[start..end];
+        // 技术标签前没有闭合的括号，如 "Show (DMM WEB-DL 1080p)"。
+        if (title.LastIndexOf('(') is > 0 and var open && title.IndexOf(')', open) < 0) title = title[..open];
         // 点号在 Scene 命名里代替空格；标题本身含空格时，点号是正文（Dr. Stone）。
-        if (!title.Trim().Contains(' ')) title = SeparatorDotRegex().Replace(title, " ");
+        // 后面跟着空格也说明点号是正文（SSSS.DYNAZENON [01]）。
+        if (!title.TrimStart().Contains(' ')) title = SeparatorDotRegex().Replace(title, " ");
         title = WhitespaceRegex().Replace(title.Replace('_', ' '), " ");
-        title = title.TrimStart(' ', '-', '.', ']', ')').TrimEnd(' ', '-', '~', '[', '(', '#');
+        // "Fate strange Fake -Whispers of Dawn-"：首尾成对的 - 是副标题的一部分。
+        title = title.TrimStart(' ', '-', '.', ']', ')').TrimEnd(' ', '[', '(', '{', '#');
+        if (!DashedSubtitleRegex().IsMatch(title)) title = title.TrimEnd(' ', '-', '[', '(', '{', '#');
+        // 成对的 ~ 是副标题（Hina Logi ~From Luck & Logic~），落单的是多余符号。
+        if (title.Count(c => c == '~') % 2 == 1) title = title.TrimEnd(' ', '-', '~');
         return title.Length == 0 ? null : title;
     }
 
@@ -312,7 +445,14 @@ public static partial class FileNameParser
     private static string? FindBracketedTitle(string name, string text, int start)
     {
         foreach (Match match in BracketRegex().Matches(text, start))
-            if (IsPlainText(match.Groups[1].Value)) return CleanTitle(name, match.Groups[1].Index, match.Groups[1].Index + match.Groups[1].Length);
+        {
+            var content = match.Groups[1];
+            if (!IsPlainText(content.Value)) continue;
+            int end = content.Index + content.Length;
+            // "[某动画 第二季][05]" 同样到季标记为止。
+            var season = SeasonRegex().Match(text, content.Index);
+            return (season.Success && season.Index < end ? CleanTitle(name, content.Index, season.Index) : null) ?? CleanTitle(name, content.Index, end);
+        }
         return null;
     }
 
@@ -321,34 +461,51 @@ public static partial class FileNameParser
         string trimmed = text.TrimEnd(Mask, '.', ' ', '_');
         if (TrailingBracketRegex().Match(trimmed) is { Success: true } bracket && bracket.Index >= titleEnd
             && IsPlainText(bracket.Groups[1].Value))
-            return Slice(name, bracket.Groups[1]).Trim();
+            // "-GRP[eztv.re]"：真正的发布组在前面，括号里是转载站点。
+            return FindDashGroup(trimmed[..bracket.Index]) ?? Slice(name, bracket.Groups[1]).Trim();
+        return FindDashGroup(trimmed);
 
         // "-NTb" 只有出现在技术标签之后才是发布组，否则可能是标题的一部分（Spider-Man）。
-        if (techEnd == 0 || techEnd >= trimmed.Length) return null;
-        var dash = TrailingDashGroupRegex().Match(trimmed, techEnd);
-        return dash.Success && HasLetter(dash.Groups[1].Value) ? Slice(name, dash.Groups[1]).Trim() : null;
+        string? FindDashGroup(string value)
+        {
+            if (techEnd == 0 || techEnd >= value.Length) return null;
+            var dash = TrailingDashGroupRegex().Match(value, techEnd);
+            return dash.Success && HasLetter(dash.Groups[1].Value) ? Slice(name, dash.Groups[1]).Trim() : null;
+        }
     }
 
     private static bool IsPlainText(string value)
-        => !value.Contains(Mask) && HasLetter(value) && !FindEpisodeOnly().IsMatch(value);
+        => !value.Contains(Mask) && HasLetter(value) && !LabelRegex().IsMatch(value);
 
-    [GeneratedRegex(@"^\s*(?:(?:s\d{1,3})?ep?\d{1,4}(?:\s*[-~]\s*e?p?\d{1,4}|ep?\d{1,4})*|(?:ova|oad|sp)\s*\d*|第.*[话話集回季期])\s*$", Options)]
-    private static partial Regex FindEpisodeOnly();
+    // 整个括号只有集数或分类说明，既不是片名也不是发布组。
+    [GeneratedRegex(@"^\s*(?:(?:s\d{1,3})?ep?\d{1,4}(?:\s*[-~]\s*e?p?\d{1,4}|ep?\d{1,4})*|(?:ova|oad|sp)\s*\d*|第.*[话話集回季期]|\d{1,4}[话話集]|\d{1,2}月新番|合集|全集|完结|剧场版|劇場版|电影版|電影版|movies?|tv)\s*$", Options)]
+    private static partial Regex LabelRegex();
 
     private static bool HasLetter(string value) => value.Any(char.IsLetter);
 
-    private static int FirstBracket(string text, int start)
+    /// <summary>
+    /// 片名之后第一个方括号的位置；没有时返回文本长度。
+    /// 夹在片名中间的括号（用【循环利息】强制收回…）属于片名，要跳过；limit 是季集标记或技术标签的位置，片名不会超过它。
+    /// </summary>
+    private static int FirstBracket(string text, int start, int limit)
     {
-        int index = text.IndexOf('[', start);
-        return index < 0 ? text.Length : index;
+        for (int open = text.IndexOf('[', start); open >= 0; open = text.IndexOf('[', open + 1))
+        {
+            int next = text.IndexOf(']', open) + 1;
+            bool insideTitle = open > start && next > 0 && next < limit
+                && char.IsLetter(text[open - 1]) && char.IsLetter(text[next]) && IsPlainText(text[(open + 1)..(next - 1)]);
+            if (!insideTitle) return open;
+        }
+        return text.Length;
     }
 
-    private static int FirstIndex(int fallback, params ReadOnlySpan<List<Match>> groups)
+    /// <summary>start 之后最靠前的标签位置；没有时返回 fallback。</summary>
+    private static int FirstIndex(int start, int fallback, params ReadOnlySpan<List<Match>> groups)
     {
         int result = fallback;
         foreach (var matches in groups)
-            if (matches.Count > 0) result = Math.Min(result, matches[0].Index);
-        return result;
+            if (matches.Find(m => m.Index >= start) is { } first) result = Math.Min(result, first.Index);
+        return Math.Max(result, start);
     }
 
     private static int LastEnd(params ReadOnlySpan<List<Match>> groups)
@@ -387,6 +544,7 @@ public static partial class FileNameParser
                 '）' => ')',
                 '～' or '〜' => '~',
                 '×' => 'x',
+                '＃' or '♯' => '#',
                 '　' => ' ',
                 var c => c
             };

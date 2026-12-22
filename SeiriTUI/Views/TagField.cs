@@ -31,7 +31,7 @@ public sealed record TagField(
     public static readonly TagField AudioCodec = new("音频编码", 8, t => t.AudioCodec, (t, v) => t with { AudioCodec = v },
         ["AAC", "FLAC", "AC-3", "E-AC-3", "TrueHD", "DTS", "OPUS", "MP3", "Vorbis", "PCM"], IsTechnical: true);
     public static readonly TagField AudioChannel = new("声道", 5, t => t.AudioChannel, (t, v) => t with { AudioChannel = v },
-        ["2.0", "2.1", "5.1", "6.1", "7.1"], IsTechnical: true);
+        ["1.0", "2.0", "2.1", "5.1", "6.1", "7.1"], IsTechnical: true);
 
     public static readonly TagField[] All =
         [ShowName, Season, Episode, Language, ReleaseGroup, Resolution, Quality, VideoCodec, BitDepth, AudioCodec, AudioChannel];

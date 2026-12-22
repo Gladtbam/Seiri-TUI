@@ -15,6 +15,9 @@ public enum TransferStatus
     /// <summary>多个文件的目标名相同，全部不处理</summary>
     DuplicateTarget,
 
+    /// <summary>没有识别到集数的文件与已识别的文件重名，只有前者不处理</summary>
+    AssumedEpisodeTaken,
+
     /// <summary>几个文件互相占用对方的目标名</summary>
     Cycle
 }
@@ -26,6 +29,7 @@ public sealed record TransferItem(MediaFile File, string Destination, TransferSt
         TransferStatus.AlreadyInPlace => "已在目标位置，无需处理",
         TransferStatus.TargetExists => "目标位置已有同名文件，未覆盖",
         TransferStatus.DuplicateTarget => "与其他文件的目标名相同，请修改参数或取消勾选",
+        TransferStatus.AssumedEpisodeTaken => "没有识别到集数，暂定的第 1 集已有对应文件，请填写集数或取消勾选",
         TransferStatus.Cycle => "与其他文件互换名称，请先把其中一个改成别的集数",
         _ => null
     };
@@ -63,7 +67,7 @@ public sealed class TransferPlan
         private readonly List<(MediaFile File, string Source, string Destination)> _entries;
         private readonly TransferMode _mode;
         private readonly Func<string, bool> _fileExists;
-        private readonly HashSet<string> _duplicates;
+        private readonly Dictionary<int, TransferStatus> _duplicates = [];
         private readonly Dictionary<string, int> _bySource;
         private readonly TransferStatus?[] _statuses;
         private readonly List<TransferItem> _ordered = [];
@@ -75,11 +79,25 @@ public sealed class TransferPlan
                 .ToList();
             _mode = mode;
             _fileExists = fileExists;
-            _duplicates = _entries.GroupBy(entry => entry.Destination, PathRules.Comparer)
-                .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(PathRules.Comparer);
+            foreach (var group in Enumerable.Range(0, _entries.Count).GroupBy(i => _entries[i].Destination, PathRules.Comparer))
+                if (group.Count() > 1) MarkDuplicates([.. group]);
             _bySource = new Dictionary<string, int>(PathRules.Comparer);
             for (int i = 0; i < _entries.Count; i++) _bySource[_entries[i].Source] = i;
             _statuses = new TransferStatus?[_entries.Count];
+        }
+
+        /// <summary>
+        /// 重名的文件都不处理，否则会丢文件。例外：只有一个文件的集数是确实识别到的，其余（总集篇 12.5、NCOP 等）
+        /// 只是暂按第 1 集命名，这时让出名称的是后者，真正的第 1 集照常处理。
+        /// </summary>
+        private void MarkDuplicates(int[] group)
+        {
+            bool hasOwner = group.Count(i => !_entries[i].File.Preview.EpisodeAssumed) == 1;
+            foreach (int i in group)
+            {
+                if (!hasOwner) _duplicates[i] = TransferStatus.DuplicateTarget;
+                else if (_entries[i].File.Preview.EpisodeAssumed) _duplicates[i] = TransferStatus.AssumedEpisodeTaken;
+            }
         }
 
         public List<TransferItem> Run()
@@ -132,7 +150,7 @@ public sealed class TransferPlan
         {
             var (_, source, destination) = _entries[index];
             if (string.Equals(source, destination, StringComparison.Ordinal)) return TransferStatus.AlreadyInPlace;
-            if (_duplicates.Contains(destination)) return TransferStatus.DuplicateTarget;
+            if (_duplicates.TryGetValue(index, out var duplicate)) return duplicate;
             // 仅大小写不同：目标"已存在"其实就是源文件自己。移动可以正常改名，复制和硬链接没有意义。
             if (PathRules.Comparer.Equals(source, destination))
                 return _mode == TransferMode.Move ? TransferStatus.Ready : TransferStatus.AlreadyInPlace;

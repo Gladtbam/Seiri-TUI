@@ -7,10 +7,10 @@ namespace SeiriTUI.Tests;
 /// <summary>执行前的检查。这里的每一种情况，漏掉都意味着用户丢失文件。</summary>
 public class TransferPlanTests
 {
-    private static MediaFile File(string name, string target)
+    private static MediaFile File(string name, string target, bool assumed = false)
     {
         var file = TestFiles.Raw(name);
-        file.Preview = new NamePreview(target);
+        file.Preview = new NamePreview(target, EpisodeAssumed: assumed);
         return file;
     }
 
@@ -44,6 +44,29 @@ public class TransferPlanTests
         plan.Rejected.Should().HaveCount(2).And.OnlyContain(item => item.Status == TransferStatus.DuplicateTarget);
         plan.Ready.Should().ContainSingle().Which.File.Name.Should().Be("02.mkv");
     }
+
+    [Theory]
+    [InlineData(TransferMode.Move)]
+    [InlineData(TransferMode.Copy)]
+    [InlineData(TransferMode.HardLink)]
+    public void AssumedEpisodesGiveWayToTheRecognizedOne(TransferMode mode)
+        => Describe(Plan(mode, [File("NCOP.mkv", "S01E01.mkv", assumed: true), File("01.mkv", "S01E01.mkv"), File("12.5.mkv", "S01E01.mkv", assumed: true)]))
+            .Should().Equal(("NCOP.mkv", TransferStatus.AssumedEpisodeTaken), ("01.mkv", TransferStatus.Ready), ("12.5.mkv", TransferStatus.AssumedEpisodeTaken));
+
+    /// <summary>两个文件都识别为第 1 集时无法判断该留哪个，仍然全部跳过。</summary>
+    [Fact]
+    public void TwoRecognizedEpisodesAreStillRejectedTogetherWithAssumedOnes()
+        => Plan(TransferMode.Move, [File("01.mkv", "S01E01.mkv"), File("01v2.mkv", "S01E01.mkv"), File("NCOP.mkv", "S01E01.mkv", assumed: true)])
+            .Rejected.Should().HaveCount(3).And.OnlyContain(item => item.Status == TransferStatus.DuplicateTarget);
+
+    /// <summary>没认出集数的文件正占着目标名：它不会让位，所以第 1 集也不能覆盖上去。</summary>
+    [Theory]
+    [InlineData(TransferMode.Move)]
+    [InlineData(TransferMode.Copy)]
+    [InlineData(TransferMode.HardLink)]
+    public void RecognizedEpisodeNeverOverwritesAnAssumedFileAlreadyThere(TransferMode mode)
+        => Plan(mode, [File("01.mkv", "S01E01.mkv"), File("S01E01.mkv", "S01E01.mkv", assumed: true)], "01.mkv", "S01E01.mkv")
+            .Ready.Should().BeEmpty();
 
     [Fact]
     public void ShiftingEpisodesMovesTheLastFileFirst()

@@ -248,7 +248,7 @@ public sealed partial class MainViewModel : ObservableObject
         // 编辑参数时会频繁重算，这里只检查列表内部的重名，磁盘上的冲突留到执行前检查。
         foreach (var item in PlanFor(TransferMode.Move, _ => false).Rejected)
         {
-            if (item.Status is TransferStatus.DuplicateTarget or TransferStatus.Cycle) item.File.Conflict = item.Reason;
+            if (item.Status is TransferStatus.DuplicateTarget or TransferStatus.AssumedEpisodeTaken or TransferStatus.Cycle) item.File.Conflict = item.Reason;
             else if (item.Status is TransferStatus.AlreadyInPlace) item.File.IsInPlace = true;
         }
 

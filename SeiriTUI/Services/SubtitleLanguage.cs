@@ -5,22 +5,71 @@ namespace SeiriTUI.Services;
 /// <summary>识别文件名中的字幕语言标识，并转换为标准代码。</summary>
 public static partial class SubtitleLanguage
 {
-    private const string Suffix = "(?:中文)?(?:双语|雙語|双字|雙字)?(?:字幕|内嵌|內嵌|内封|內封|外挂|外掛)?";
+    private const string Suffix = "(?:中文|双语|雙語|双字|雙字|字幕|内嵌|內嵌|内封|內封|外挂|外掛)*";
 
-    // 两种语言代码的组合，如 chs&jpn、jp_sc、chs&eng。sc 和 tc 太短，在前面时必须有连接符。
-    private const string Join = "[&＆_+]";
-    private const string Chs = $"(?:chs{Join}?|sc{Join})";
-    private const string Cht = $"(?:cht{Join}?|tc{Join})";
-    private const string Japanese = "(?:jpn?|jap?)";
-    private const string English = "eng?";
+    // ---------- 单语标识 ----------
 
-    // 顺序即优先级：双语标识同时包含单语标识，必须先检查。"中英""中日"没有写明简繁。
-    private const string Bilingual =
-        $"(?<sj>jpsc|scjp|{Chs}{Japanese}|{Japanese}{Join}?(?:sc|chs)|(?:简|簡)日{Suffix})" +
-        $"|(?<tj>jptc|tcjp|{Cht}{Japanese}|{Japanese}{Join}?(?:tc|cht)|繁日{Suffix})" +
-        $"|(?<se>{Chs}{English}|{English}{Join}(?:sc|chs)|(?:简|簡)英{Suffix})" +
-        $"|(?<te>{Cht}{English}|{English}{Join}(?:tc|cht)|繁英{Suffix})" +
-        $"|(?<ce>中英{Suffix})|(?<cj>中日{Suffix})";
+    // 以下四种在文件名任意位置都识别。
+    private const string Simplified =
+        @"chs|(?<!en[-_])gb|sc|(?:zh|chi|zho|cmn)[-_](?:hans(?:[-_][a-z]{2})?|cn|sg|my)|simplified[\s._\-]chinese|chinese[\s._\-]*\(?simplified\)?" +
+        $"|(?:简体|簡體|简中|簡中){Suffix}";
+    private const string Traditional =
+        @"cht|big5|tc|(?:zh|chi|zho|cmn)[-_](?:hant(?:[-_][a-z]{2})?|tw|hk|mo)|traditional[\s._\-]chinese|chinese[\s._\-]*\(?traditional\)?" +
+        $"|(?:繁体|繁體|正體|繁中){Suffix}";
+    private const string English = "(?:eng|en)(?:[-_](?:us|gb|uk|au|ca))?|english|(?:英文|英语|英語)(?:字幕)?";
+    private const string Japanese = "jpn|jap|jp|ja(?:[-_]jp)?|japanese|日本語|(?:日文|日语|日語)(?:字幕)?";
+
+    // 其余缩写容易与标题中的普通单词混淆（如 it、id、de），只在文件名末尾或单独的括号里识别。
+    // 地区（pt-BR、es-419）和各语言的写法分开，放在最后只匹配一次。
+    private const string TrailingOnly =
+        "(?:(?<sc>cn)|(?<tc>tw|hk)|(?<zh>zh|chi|zho|chinese|中文(?:字幕)?|中字)" +
+        "|(?<ko>ko|kor|kr|korean|한국어|(?:韩文|韓文|韩语|韓語)(?:字幕)?)|(?<ru>ru|rus|russian)|(?<es>es|spa|spanish)" +
+        "|(?<fr>fr|fre|fra|french)|(?<de>de|ger|deu|german)|(?<it>it|ita|italian)|(?<pt>pt|por|portuguese)" +
+        "|(?<th>th|tha|thai)|(?<vi>vi|vie|vietnamese)|(?<ar>ar|ara|arabic)|(?<id>id|ind|indonesian)" +
+        "|(?<ms>ms|msa|malay)|(?<hi>hin|hindi)|(?<tr>tr|tur|turkish)|(?<pl>pl|pol|polish)|(?<nl>nl|dut|nld|dutch)" +
+        "|(?<sv>sv|swe|swedish)|(?<da>da|dan|danish)|(?<no>nb|nor|nob|norwegian)|(?<fi>fi|finnish)" +
+        "|(?<cs>cs|cze|ces|czech)|(?<hu>hu|hun|hungarian)|(?<el>el|gre|ell|greek)|(?<he>he|heb|hebrew)" +
+        "|(?<uk>uk|ukr|ukrainian)|(?<ro>ro|rum|ron|romanian))(?:[-_](?:[a-z]{2}|419))?";
+
+    // fin 常表示"完结"，no 是普通单词，都不当作语言。代码与原有的 fre、ger 一致，取 ISO 639-2/B。
+    private static readonly (string Group, string Code)[] LanguageNames =
+    [
+        ("sc", "zh-Hans"), ("tc", "zh-Hant"), ("en", "eng"), ("ja", "jpn"), ("zh", "zh"), ("both", "zh"),
+        ("ko", "kor"), ("ru", "rus"), ("es", "spa"), ("fr", "fre"), ("de", "ger"), ("it", "ita"),
+        ("pt", "por"), ("th", "tha"), ("vi", "vie"), ("ar", "ara"), ("id", "ind"), ("ms", "may"), ("hi", "hin"),
+        ("tr", "tur"), ("pl", "pol"), ("nl", "dut"), ("sv", "swe"), ("da", "dan"), ("no", "nor"),
+        ("fi", "fin"), ("cs", "cze"), ("hu", "hun"), ("el", "gre"), ("he", "heb"), ("uk", "ukr"), ("ro", "rum")
+    ];
+
+    // ---------- 双语标识 ----------
+
+    // 两种语言代码的组合，如 chs&jpn、jp_sc、chs.eng。除 chs、cht 外都太短，在前面时必须有连接符。
+    private const string Join = @"[&＆_+.\-]";
+    private const string Hans = "zh[-_](?:hans|cn)";
+    private const string Hant = "zh[-_](?:hant|tw|hk)";
+    private const string Chs = $"(?:chs{Join}?|(?:sc|gb|cn|{Hans}){Join})";
+    private const string Cht = $"(?:cht{Join}?|(?:tc|big5|{Hant}){Join})";
+    private const string Zh = "(?:zh|chi|zho)";
+    private const string Ja = "(?:jpn?|jap?)";
+    private const string En = "eng?"; // 后面不接 gb：en-GB 是英式英语
+
+    private const string BilingualCode =
+        $"(?<sj>jpsc|scjp|{Chs}{Ja}|{Ja}(?:{Join}?(?:sc|chs)|{Join}(?:gb|cn|{Hans})))" +
+        $"|(?<tj>jptc|tcjp|{Cht}{Ja}|{Ja}(?:{Join}?(?:tc|cht)|{Join}(?:big5|{Hant})))" +
+        $"|(?<se>{Chs}{En}|{En}{Join}(?:sc|chs|cn|{Hans}))" +
+        $"|(?<te>{Cht}{En}|{En}{Join}(?:tc|cht|big5|{Hant}))" +
+        $"|(?<both>(?:chs|sc|gb){Join}?(?:cht|tc|big5)|(?:cht|tc|big5){Join}?(?:chs|sc|gb))" +
+        $"|(?<ce>{Zh}{Join}{En}|{En}{Join}{Zh})|(?<cj>{Zh}{Join}{Ja}|{Ja}{Join}{Zh})";
+
+    // 简日、简体&英文、中英双字。"中英""中日"没有写明简繁；"简繁日"两者都有，同样写成 zh。
+    private const string Jian = $"(?:简|簡)(?:体|體|中)?(?:中文)?{Join}?";
+    private const string Fan = $"繁(?:体|體|中)?(?:中文)?{Join}?";
+    private const string Ri = "日(?:文|语|語)?";
+    private const string Ying = "英(?:文|语|語)?";
+    private const string Both = "(?:[简簡]繁|繁[简簡])(?:中文)?";
+    private const string BilingualChinese =
+        $"(?:(?<cj>{Both}{Ri})|(?<ce>{Both}{Ying})|(?<both>{Both})" +
+        $"|(?<sj>{Jian}{Ri})|(?<tj>{Fan}{Ri})|(?<se>{Jian}{Ying})|(?<te>{Fan}{Ying})|(?<ce>中文?{Join}?{Ying})|(?<cj>中文?{Join}?{Ri})){Suffix}";
 
     /// <summary>双语标识对应的语言代码与标签。</summary>
     private static readonly (string Group, string Code, string Label)[] BilingualNames =
@@ -30,51 +79,43 @@ public static partial class SubtitleLanguage
         ("ce", "zh", "中英双语"), ("cj", "zh", "中日双语")
     ];
 
-    private static readonly (string Group, string Code)[] LanguageNames =
-    [
-        ("sc", "zh-Hans"), ("tc", "zh-Hant"), ("en", "eng"), ("ja", "jpn"), ("zh", "zh"),
-        ("ko", "kor"), ("ru", "rus"), ("es", "spa"), ("fr", "fre"), ("de", "ger"), ("it", "ita")
-    ];
+    // ---------- 表达式 ----------
 
+    // 顺序即优先级：双语标识同时包含单语标识，必须先检查。
     private const string Common =
-        $"(?<sc>chs|gb|sc|zh-(?:hans|cn|sg)|(?:简体|簡體|简中|簡中){Suffix})" +
-        $"|(?<tc>cht|big5|tc|zh-(?:hant|tw|hk)|(?:繁体|繁體|正體|繁中){Suffix})" +
-        "|(?<en>eng|en|english)" +
-        "|(?<ja>jpn|jap|jp|ja|japanese|日本語)";
-
-    // 这些短标识容易与标题中的普通单词混淆，只在文件名末尾识别。
-    private const string TrailingOnly =
-        "(?<zh>zh|chi|zho|中文|中字)|(?<ko>kor|kr|ko)|(?<ru>rus|ru)|(?<es>spa|es)|(?<fr>fre|fra|fr)|(?<de>ger|deu|de)|(?<it>ita|it)";
+        $"{BilingualCode}|{BilingualChinese}|(?<sc>{Simplified})|(?<tc>{Traditional})|(?<en>{English})|(?<ja>{Japanese})";
 
     private const string Before = @"(?<![\p{L}\p{N}])";
     private const string After = @"(?![\p{L}\p{N}])";
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
-    [GeneratedRegex($"{Before}(?:{Bilingual}){After}", Options)]
+    // 中文标识前面可以直接是字母或数字（BD中英双字、1080P中英字幕），但不能是汉字或假名。
+    [GeneratedRegex($@"(?:{Before}(?:{BilingualCode})|(?<![\p{{IsCJKUnifiedIdeographs}}\p{{IsHiragana}}\p{{IsKatakana}}])(?:{BilingualChinese})){After}", Options)]
     private static partial Regex BilingualAnywhere();
 
-    [GeneratedRegex($"{Before}(?<sc>chs|gb|sc|zh-(?:hans|cn|sg)|(?:简体|簡體|简中|簡中){Suffix}){After}", Options)]
+    [GeneratedRegex($"{Before}(?<sc>{Simplified}){After}", Options)]
     private static partial Regex SimplifiedAnywhere();
 
-    [GeneratedRegex($"{Before}(?<tc>cht|big5|tc|zh-(?:hant|tw|hk)|(?:繁体|繁體|正體|繁中){Suffix}){After}", Options)]
+    [GeneratedRegex($"{Before}(?<tc>{Traditional}){After}", Options)]
     private static partial Regex TraditionalAnywhere();
 
-    [GeneratedRegex($"{Before}(?<en>eng|en|english){After}", Options)]
+    [GeneratedRegex($"{Before}(?<en>{English}){After}", Options)]
     private static partial Regex EnglishAnywhere();
 
-    [GeneratedRegex($"{Before}(?<ja>jpn|jap|jp|ja|japanese|日本語){After}", Options)]
+    [GeneratedRegex($"{Before}(?<ja>{Japanese}){After}", Options)]
     private static partial Regex JapaneseAnywhere();
 
-    // 末尾的语言标识，包括点号后缀 ".zh-Hans" 和括号形式 "[CHS]"。从右往左匹配，不必扫描整个文件名。
-    [GeneratedRegex($@"(?:^|[\s._\-]+)(?:{Bilingual}|{Common})$|[._](?:{TrailingOnly})$|\s*[\[(]\s*(?:{Bilingual}|{Common}|{TrailingOnly})\s*[\])]$", Options | RegexOptions.RightToLeft)]
+    // 末尾的语言标识，包括点号后缀 ".zh-Hans" 和括号形式 "[CHS]"。
+    // 从右往左匹配，不必扫描整个文件名。
+    [GeneratedRegex($@"(?:(?:^|[\s._\-]+)(?:{Common})|[._](?:{TrailingOnly})|\s*[\[(]\s*(?:{Common}|{TrailingOnly})\s*[\])])\z", Options | RegexOptions.RightToLeft)]
     private static partial Regex Trailing();
 
     /// <summary>内容完全是语言标识的括号，如 "[CHS]"、"(chs&amp;jp)"。</summary>
-    [GeneratedRegex($@"[\[(]\s*(?:{Bilingual}|{Common}|{TrailingOnly})\s*[\])]", Options)]
+    [GeneratedRegex($@"[\[(]\s*(?:{Common}|{TrailingOnly})\s*[\])]", Options)]
     public static partial Regex Bracketed();
 
-    // 播放器识别的字幕属性后缀，不属于语言，也不属于标题。
-    [GeneratedRegex(@"[\s._\-]+(?:default|forced|sdh|cc)$", Options | RegexOptions.RightToLeft)]
+    // 播放器识别的字幕属性后缀，不属于语言，也不属于标题。hi（听障字幕）只有跟在语言代码后面才算。
+    [GeneratedRegex(@"[\s._\-]+(?:default|forced|sdh|cc)\z|(?<=[._][a-z]{2,3}(?:-[a-z]{2,4})?)\.hi\z", Options | RegexOptions.RightToLeft)]
     private static partial Regex TrailingFlag();
 
     public static (string? Code, string? BilingualLabel) Detect(string nameWithoutExtension)

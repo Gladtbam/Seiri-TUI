@@ -170,6 +170,20 @@ public class MainViewModelTests
         viewModel.Status.Text.Should().Contain("成功 1").And.Contain("跳过 2");
     }
 
+    /// <summary>VCB-Studio 的正片目录里常有 [11.5] 这样的总集篇，不能连累真正的第 1 集。</summary>
+    [Fact]
+    public async Task HalfEpisodesDoNotBlockTheFirstEpisode()
+    {
+        const string tags = "[Ma10p_1080p][x265_flac].mkv";
+        var viewModel = Create(Parsed($"[VCB-Studio] Hyouka [01]{tags}"), Parsed($"[VCB-Studio] Hyouka [11.5]{tags}"), Parsed($"[VCB-Studio] Hyouka [NCOP]{tags}"));
+        viewModel.Files.Select(file => file.Conflict is null).Should().Equal(true, false, false);
+
+        await Execute(viewModel);
+
+        viewModel.Files.Select(file => file.State).Should().Equal(FileState.Done, FileState.Skipped, FileState.Skipped);
+        viewModel.Files[1].StateMessage.Should().Contain("没有识别到集数");
+    }
+
     [Fact]
     public async Task MovedFileKeepsItsNameTagsAndPreviewInTheList()
     {
