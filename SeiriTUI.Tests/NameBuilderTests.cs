@@ -169,6 +169,25 @@ public class NameBuilderTests
         previews[3].MatchedVideo.Should().BeSameAs(second);
     }
 
+    /// <summary>已经与视频对应的字幕保持原名；随视频发布的 .sc 等写法仍转换成标准代码。</summary>
+    [Theory]
+    [InlineData("", "")]
+    [InlineData(".zh-Hans", ".zh-Hans")]
+    [InlineData(".SweetSub", ".SweetSub")]
+    [InlineData(".北宇治字幕组.zh-Hant", ".北宇治字幕组.zh-Hant")]
+    [InlineData(".zh-Hans.简日双语", ".zh-Hans.简日双语")]
+    [InlineData(".zh-Hans.简日双语(Sakurato)", ".zh-Hans.简日双语(Sakurato)")]
+    [InlineData(".sc", ".VCB-Studio.zh-Hans")]
+    public void SubtitlesAlreadyNamedAfterTheVideoStayTheSame(string suffix, string expected)
+    {
+        const string video = "[VCB-Studio] Show [01][Ma10p_1080p][x265_flac]";
+        var subtitle = Parsed($"{video}{suffix}.ass");
+        Build(WorkMode.Subtitle, Parsed($"{video}.mkv"), subtitle)[1].FileName.Should().Be($"{video}{expected}.ass");
+
+        subtitle.Overrides = new MediaTags { ReleaseGroup = "Mine" };
+        Build(WorkMode.Subtitle, Parsed($"{video}.mkv"), subtitle)[1].FileName.Should().Contain("Mine", "手动填写的字幕组优先");
+    }
+
     [Fact]
     public void SubtitleWithoutSeasonMatchesTheOnlySeasonPresent()
     {

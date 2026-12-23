@@ -16,7 +16,7 @@ public static class Dialogs
 
     public static bool Confirm(IApplication app, TransferPlan plan)
     {
-        string action = MainViewModel.NameOf(plan.Mode);
+        string action = MainViewModel.NameOf(plan);
         // 最后一个按钮是默认按钮，直接回车即执行。
         return MessageBox.Query(app, $"确认{action}", Summarize(plan), wrapMessage: true, "取消", action) == 1;
     }
@@ -24,13 +24,21 @@ public static class Dialogs
     public static string Summarize(TransferPlan plan)
     {
         var text = new StringBuilder();
-        text.AppendLine($"{MainViewModel.NameOf(plan.Mode)} {plan.Ready.Count} 个文件到");
+        int packed = plan.Ready.Count(item => item.File.Archive is not null), loose = plan.Ready.Count - packed;
+        string transfer = $"{MainViewModel.NameOf(plan.Mode)} {loose} 个文件", extract = $"从压缩包解压 {packed} 个字幕";
+        text.AppendLine(packed == 0 ? $"{transfer}到" : loose == 0 ? $"{extract}到" : $"{transfer}，并{extract}到");
         text.AppendLine(plan.TargetRoot);
         if (plan.Rejected.Count > 0)
         {
             text.AppendLine();
             text.AppendLine($"跳过 {plan.Rejected.Count} 个：");
             foreach (var group in plan.Rejected.GroupBy(item => item.Reason)) text.AppendLine($"{group.Count()} 个{group.Key}");
+        }
+        var programs = plan.Ready.Select(item => item.File.Archive).Where(entry => entry?.Program is not null).DistinctBy(entry => entry!.ArchivePath).ToList();
+        if (programs.Count > 0)
+        {
+            text.AppendLine();
+            text.AppendLine($"注意：{Path.GetFileName(programs[0]!.ArchivePath)} 里有可执行文件 {programs[0]!.Program}，字幕包不应该有程序。只会解压字幕，请勿自己打开它");
         }
         return text.ToString().TrimEnd();
     }
@@ -48,6 +56,7 @@ public static class Dialogs
             Esc 停止当前操作    Ctrl+Q 退出
 
             媒体信息：{tool}
+            字幕模式会列出 zip、7z、rar 里的字幕，执行时解压，压缩包不变
 
             https://github.com/Gladtbam/Seiri-TUI
             """, wrapMessage: false, "关闭");

@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace SeiriTUI.Services;
 
 /// <summary>路径比较与展开规则。</summary>
@@ -14,5 +16,24 @@ public static class PathRules
         if (path == "~" || path.StartsWith("~/", StringComparison.Ordinal))
             path = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + path[1..];
         return path.Length == 0 ? "" : Path.GetFullPath(path);
+    }
+
+    /// <summary>
+    /// 展开可能是从文件管理器拖进终端的路径。多数终端会给含有空格的路径加上引号，或在特殊字符前加反斜杠。
+    /// </summary>
+    public static string ExpandPasted(string path)
+    {
+        path = path.Trim();
+        if (path.Length > 2 && path[0] is '\'' or '"' && path[^1] == path[0]) path = path[1..^1];
+        string expanded = Expand(path);
+        if (OperatingSystem.IsWindows() || !path.Contains('\\') || Path.Exists(expanded)) return expanded;
+
+        var unescaped = new StringBuilder(path.Length);
+        for (int i = 0; i < path.Length; i++)
+        {
+            if (path[i] == '\\' && i + 1 < path.Length) i++;
+            unescaped.Append(path[i]);
+        }
+        return Expand(unescaped.ToString());
     }
 }

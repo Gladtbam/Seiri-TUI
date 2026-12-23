@@ -126,8 +126,8 @@ public sealed class FileTableView : View
     {
         // 至少保留一部分内容可见，否则会滚动到一片空白。
         int longest = _viewModel.VisibleFiles.Count == 0 ? 0 : _viewModel.VisibleFiles
-            .Max(file => Math.Max(Terminal.Gui.Text.StringExtensions.GetColumns(file.Name),
-                PreviewLines(file).Max(line => Terminal.Gui.Text.StringExtensions.GetColumns(line.Text))));
+            .Max(file => PreviewLines(file).Select(line => line.Text).Append(file.Name).Append(OriginOf(file))
+                .Max(text => Terminal.Gui.Text.StringExtensions.GetColumns(text)));
         int limit = Math.Max(0, longest - Math.Min(NameWidth, PreviewWidth));
         _horizontalOffset = Math.Clamp(_horizontalOffset + columns, 0, limit);
         SetNeedsDraw();
@@ -195,7 +195,8 @@ public sealed class FileTableView : View
 
         SetAttribute(baseAttribute);
         AddStr(0, y, line > 0 ? new string(' ', CheckWidth) : file.IsChecked ? "[x] " : "[ ] ");
-        AddStr(CheckWidth, y, TextColumns.Slice(line > 0 ? "" : file.Name, _horizontalOffset, NameWidth));
+        if (line > 0) SetAttribute(dimmed);
+        AddStr(CheckWidth, y, TextColumns.Slice(line > 0 ? OriginOf(file) : file.Name, _horizontalOffset, NameWidth));
         SetAttribute(dimmed);
         AddStr(CheckWidth + NameWidth, y, " | ");
 
@@ -204,6 +205,9 @@ public sealed class FileTableView : View
         SetAttribute(selected || !file.IsChecked || color is null ? baseAttribute : new Attribute(color.Value, normal.Background));
         AddStr(PreviewColumn, y, TextColumns.Slice(text, _horizontalOffset, PreviewWidth));
     }
+
+    /// <summary>左栏第二行：字幕所在的压缩包和文件夹。不同文件夹里的字幕经常同名，靠它区分。</summary>
+    private static string OriginOf(MediaFile file) => file.Archive is { } archive ? $"压缩包 {archive.Location}" : "";
 
     /// <summary>右栏内容。状态同时用文字和颜色表示，不依赖颜色也能分辨。</summary>
     private (string Text, Color? Color)[] PreviewLines(MediaFile file)
@@ -228,7 +232,7 @@ public sealed class FileTableView : View
     private void DrawPlaceholder()
     {
         SetAttribute(new Attribute(Color.Gray, Color.Black));
-        string text = _viewModel.Files.Count == 0 ? "没有文件。填写源目录后按 F5 扫描。" : "目录中没有字幕文件。";
+        string text = _viewModel.Files.Count == 0 ? "没有文件。填写源目录后按 F5 扫描。" : "目录和压缩包中没有字幕文件。";
         AddStr(1, 0, TextColumns.Slice(text, 0, Math.Max(0, Viewport.Width - 1)));
     }
 }

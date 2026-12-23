@@ -23,6 +23,21 @@ internal sealed class FakeTransferService : IFileTransferService
         Transfers.Add((source, destination, mode));
         return Task.CompletedTask;
     }
+
+    public List<(string Archive, string Key, string Destination)> Extractions { get; } = [];
+
+    public Task ExtractAsync(string archivePath, IReadOnlyDictionary<string, string> destinations, Action<string, string?> report, CancellationToken cancellationToken)
+    {
+        foreach (var (key, destination) in destinations)
+        {
+            if (cancellationToken.IsCancellationRequested) break;
+            OnTransfer?.Invoke();
+            bool fails = FailingNames.Contains(Path.GetFileName(key));
+            if (!fails) Extractions.Add((archivePath, key, destination));
+            report(key, fails ? "模拟的磁盘错误" : null);
+        }
+        return Task.CompletedTask;
+    }
 }
 
 internal sealed class FakeProbe(Func<string, CancellationToken, Task<MediaTags?>> read) : IMediaProbe

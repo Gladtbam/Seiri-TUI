@@ -1,4 +1,5 @@
 using SeiriTUI.Models;
+using SeiriTUI.Services;
 using SeiriTUI.ViewModels;
 using SeiriTUI.Views.Controls;
 using Terminal.Gui.ViewBase;
@@ -10,11 +11,13 @@ namespace SeiriTUI.Views;
 public sealed class SourcePanel : View
 {
     private const int LabelWidth = 8;
+    private const int BaseHeight = 4;
 
     public SourcePanel(MainViewModel viewModel)
     {
         Theme.AsSection(this, "目录");
-        Height = 4;
+        // 字幕模式多一行，用来填写其他位置的压缩包。
+        Height = Dim.Func(_ => viewModel.Mode == WorkMode.Subtitle ? BaseHeight + 1 : BaseHeight);
 
         var sourceField = new PathField { X = LabelWidth, Y = 0, Width = Dim.Fill(11) };
         sourceField.SetPath(viewModel.SourceDirectory);
@@ -36,6 +39,13 @@ public sealed class SourcePanel : View
                 targetField.SetPath(viewModel.TargetRoot);
         };
 
+        var archiveLabel = Caption("字幕包", 3);
+        var archiveField = new PathField(SubtitleArchive.IsArchive) { X = LabelWidth, Y = 3, Width = Dim.Fill(11) };
+        archiveField.Title = "可选：别处的 zip、7z、rar 或所在目录，源目录里的会自动读取";
+        archiveField.TextChanged += (_, _) => viewModel.ArchivePath = archiveField.Text;
+        archiveField.Accepted += (_, _) => viewModel.Scan();
+        archiveLabel.Visible = archiveField.Visible = viewModel.Mode == WorkMode.Subtitle;
+
         var modeSelector = new OptionSelector
         {
             X = LabelWidth,
@@ -56,6 +66,9 @@ public sealed class SourcePanel : View
             if (e.PropertyName != nameof(MainViewModel.Mode)) return;
             modeSelector.Value = (int)viewModel.Mode;
             seasonFolder.Visible = viewModel.Mode == WorkMode.Series;
+            archiveLabel.Visible = archiveField.Visible = viewModel.Mode == WorkMode.Subtitle;
+            SetNeedsLayout();
+            SuperView?.SetNeedsLayout();
         };
 
         var checkAll = new Button { Text = "全选", X = Pos.AnchorEnd(29), Y = 2, ShadowStyle = null };
@@ -67,7 +80,8 @@ public sealed class SourcePanel : View
 
         Add(Caption("源目录", 0), sourceField, scanButton,
             Caption("输出到", 1), targetField,
-            Caption("模式", 2), modeSelector, seasonFolder, checkAll, uncheckAll, invert);
+            Caption("模式", 2), modeSelector, seasonFolder, checkAll, uncheckAll, invert,
+            archiveLabel, archiveField);
     }
 
     private static Label Caption(string text, int row)

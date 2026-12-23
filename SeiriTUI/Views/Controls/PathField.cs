@@ -4,12 +4,13 @@ using Terminal.Gui.Views;
 
 namespace SeiriTUI.Views.Controls;
 
-/// <summary>带目录补全的路径输入框。</summary>
+/// <summary>带路径补全的输入框。</summary>
 public sealed class PathField : InputField
 {
-    public PathField()
+    /// <param name="includeFile">除目录外还需要补全哪些文件，默认只补全目录</param>
+    public PathField(Func<string, bool>? includeFile = null)
     {
-        if (Autocomplete is { } autocomplete) autocomplete.SuggestionGenerator = new DirectorySuggestions();
+        if (Autocomplete is { } autocomplete) autocomplete.SuggestionGenerator = new PathSuggestions(includeFile ?? (_ => false));
     }
 
     /// <summary>设置路径并从开头显示，避免长路径只露出末尾。</summary>
@@ -19,7 +20,7 @@ public sealed class PathField : InputField
         InsertionPoint = 0;
     }
 
-    private sealed class DirectorySuggestions : ISuggestionGenerator
+    private sealed class PathSuggestions(Func<string, bool> includeFile) : ISuggestionGenerator
     {
         private const int MaxSuggestions = 20;
 
@@ -32,13 +33,13 @@ public sealed class PathField : InputField
             try
             {
                 // 不把前缀放进搜索模式：目录名里的 [ ] * ? 会被当作通配符。
-                return new DirectoryInfo(PathRules.Expand(text[..(separator + 1)])).EnumerateDirectories()
-                    .Select(directory => directory.Name)
-                    .Where(name => name.StartsWith(prefix, StringComparison.CurrentCultureIgnoreCase) && name != prefix)
-                    .Where(name => prefix.Length > 0 || !name.StartsWith('.'))
-                    .Order(NaturalStringComparer.Instance)
+                return new DirectoryInfo(PathRules.Expand(text[..(separator + 1)])).EnumerateFileSystemInfos()
+                    .Where(entry => entry is DirectoryInfo || includeFile(entry.Name))
+                    .Where(entry => entry.Name.StartsWith(prefix, StringComparison.CurrentCultureIgnoreCase) && entry.Name != prefix)
+                    .Where(entry => prefix.Length > 0 || !entry.Name.StartsWith('.'))
+                    .OrderBy(entry => entry.Name, NaturalStringComparer.Instance)
                     .Take(MaxSuggestions)
-                    .Select(name => new Suggestion(CountGraphemes(prefix), name + Path.DirectorySeparatorChar, name))
+                    .Select(entry => new Suggestion(CountGraphemes(prefix), entry is DirectoryInfo ? entry.Name + Path.DirectorySeparatorChar : entry.Name, entry.Name))
                     .ToList();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)

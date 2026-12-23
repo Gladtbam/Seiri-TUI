@@ -10,6 +10,9 @@ public sealed class MediaFile(string path, MediaKind kind, MediaTags parsed, str
     public string Extension { get; } = System.IO.Path.GetExtension(path);
     public MediaKind Kind { get; } = kind;
 
+    /// <summary>字幕在压缩包里时的位置，否则为空。这时 <see cref="Path"/> 只用于显示和比较，并不存在于磁盘上。</summary>
+    public ArchiveEntry? Archive { get; init; }
+
     /// <summary>
     /// 扫描时去掉语言后缀的主文件名，用来判断字幕、音轨与视频是否属于同一组。
     /// 移动后保持不变；每次刷新预览都会用到，因此只在创建时计算一次。

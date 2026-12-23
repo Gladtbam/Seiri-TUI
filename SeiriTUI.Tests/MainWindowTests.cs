@@ -349,6 +349,40 @@ public sealed class MainWindowTests : IDisposable
     }
 
     [Fact]
+    public async Task ConfirmationTellsExtractingFromMoving()
+    {
+        _viewModel.Mode = WorkMode.Subtitle;
+        _viewModel.Load([Parsed("Show 01.mkv"), Parsed("Show 01.sc.ass"), Archived("Show 01.tc.ass"), Archived("Show 02.tc.ass")]);
+        await Press(Key.F6);
+
+        Dialogs.Summarize(_confirmations.Single()).Should().Contain("移动 1 个文件，并从压缩包解压 2 个字幕到");
+        _service.Transfers.Should().ContainSingle();
+        _service.Extractions.Should().HaveCount(2);
+        _viewModel.Status.Text.Should().Be("移动和解压完成：成功 3");
+    }
+
+    [Fact]
+    public void ArchiveFieldAppearsOnlyInSubtitleMode()
+    {
+        LoadEpisodes(2, "ass");
+        var field = Find<PathField>().Last();
+        int height = Table.Viewport.Height;
+        field.Visible.Should().BeFalse();
+
+        _viewModel.Mode = WorkMode.Subtitle;
+        Resize(160, 40);
+        field.Visible.Should().BeTrue();
+        field.Frame.Bottom.Should().BeLessThanOrEqualTo(Find<SourcePanel>().Single().Viewport.Height, "不应被面板截断");
+        field.Text = "/downloads/a.zip";
+        _viewModel.ArchivePath.Should().Be("/downloads/a.zip");
+
+        _viewModel.Mode = WorkMode.Series;
+        Resize(160, 40);
+        field.Visible.Should().BeFalse();
+        Table.Viewport.Height.Should().Be(height);
+    }
+
+    [Fact]
     public async Task ParametersAreLockedWhileTransferring()
     {
         LoadEpisodes(1);

@@ -20,11 +20,58 @@ public sealed partial class FileTransferService(Func<string, string, bool>? isSa
     public Task TransferAsync(string source, string destination, TransferMode mode)
         => Task.Run(() => Transfer(source, destination, mode));
 
+    public Task ExtractAsync(string archivePath, IReadOnlyDictionary<string, string> destinations, Action<string, string?> report, CancellationToken cancellationToken)
+        => Task.Run(() => Extract(archivePath, destinations, report, cancellationToken), CancellationToken.None);
+
+    private static void Extract(string archivePath, IReadOnlyDictionary<string, string> destinations, Action<string, string?> report, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested) return;
+        var pending = destinations.Keys.ToHashSet();
+        string reason;
+        try
+        {
+            SubtitleArchive.ReadEntries(archivePath, pending, (key, copyTo) =>
+            {
+                string? error = null;
+                try
+                {
+                    string destination = destinations[key], directory = CreateParent(destination);
+                    RejectExisting(archivePath, destination);
+                    WriteThroughTemporaryFile(destination, directory, temporary =>
+                    {
+                        using var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write);
+                        copyTo(output);
+                    });
+                }
+                catch (Exception ex)
+                {
+                    error = SubtitleArchive.Describe(ex);
+                }
+                pending.Remove(key);
+                report(key, error);
+                return pending.Count > 0 && !cancellationToken.IsCancellationRequested;
+            });
+            if (cancellationToken.IsCancellationRequested) return;
+            reason = "压缩包里已经没有这个文件，请重新扫描";
+        }
+        catch (Exception ex)
+        {
+            reason = SubtitleArchive.Describe(ex);
+        }
+        foreach (string key in pending) report(key, reason);
+    }
+
+    private static string CreateParent(string destination)
+    {
+        string directory = Path.GetDirectoryName(destination) ?? throw new IOException("目标路径无效");
+        Directory.CreateDirectory(directory);
+        return directory;
+    }
+
     private void Transfer(string source, string destination, TransferMode mode)
     {
         if (!File.Exists(source)) throw new FileNotFoundException("源文件不存在，可能已被移动或删除");
-        string directory = Path.GetDirectoryName(destination) ?? throw new IOException("目标路径无效");
-        Directory.CreateDirectory(directory);
+        string directory = CreateParent(destination);
 
         switch (mode)
         {
@@ -48,19 +95,27 @@ public sealed partial class FileTransferService(Func<string, string, bool>? isSa
         }
     }
 
-    /// <summary>
-    /// 先写入同目录下的临时文件，完整后再改成最终名称。中途断电、磁盘写满或强制退出，
-    /// 都不会留下一个名称正确但内容残缺的文件。
-    /// </summary>
     private static void CopyThroughTemporaryFile(string source, string destination, string directory)
     {
         RejectExisting(source, destination);
-        string temporary = Path.Combine(directory, $".seiri-{Guid.NewGuid():N}.part");
-        try
+        WriteThroughTemporaryFile(destination, directory, temporary =>
         {
             File.Copy(source, temporary, overwrite: false);
             long expected = new FileInfo(source).Length, actual = new FileInfo(temporary).Length;
             if (expected != actual) throw new IOException($"复制不完整（{actual}/{expected} 字节）");
+        });
+    }
+
+    /// <summary>
+    /// 先写入同目录下的临时文件，完整后再改成最终名称。中途断电、磁盘写满或强制退出，
+    /// 都不会留下一个名称正确但内容残缺的文件。
+    /// </summary>
+    private static void WriteThroughTemporaryFile(string destination, string directory, Action<string> write)
+    {
+        string temporary = Path.Combine(directory, $".seiri-{Guid.NewGuid():N}.part");
+        try
+        {
+            write(temporary);
             File.Move(temporary, destination, overwrite: false);
         }
         catch

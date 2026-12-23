@@ -89,6 +89,8 @@ public static class NameBuilder
         string baseName = video is not null
             ? Path.GetFileNameWithoutExtension(video.Name)
             : EpisodeName(tags, tags.Season ?? 1);
+        if (video is not null && TryReadGroup(file, baseName, out string? named))
+            tags = tags with { ReleaseGroup = file.Overrides.ReleaseGroup ?? options.Global.ReleaseGroup ?? named };
 
         string?[] parts = tags.BilingualLabel is { } label
             ? [tags.Language, tags.ReleaseGroup is { } group ? $"{label}({group})" : label]
@@ -96,6 +98,25 @@ public static class NameBuilder
         string suffix = string.Concat(parts.Where(part => part is not null).Select(part => $".{part}"));
 
         return new NamePreview(SafeFileName($"{baseName}{suffix}{file.Extension}"), video, EpisodeAssumed: tags.Episode is null);
+    }
+
+    /// <summary>
+    /// 已经按上面的格式命名的字幕，从视频名后面的部分读取字幕组，没有写明时为 null。
+    /// 整个文件名里最先出现的是视频的发布组，把它当成字幕组的话，每次重新扫描都会再改一次名。
+    /// </summary>
+    private static bool TryReadGroup(MediaFile file, string videoName, out string? group)
+    {
+        group = null;
+        string name = Path.GetFileNameWithoutExtension(file.Name);
+        if (name == videoName) return true;
+        if (!name.StartsWith(videoName + ".", StringComparison.Ordinal)) return false;
+
+        string suffix = name[(videoName.Length + 1)..];
+        if (file.Parsed.Language is not { } language) group = suffix;
+        else if (suffix.EndsWith("." + language, StringComparison.Ordinal)) group = suffix[..^(language.Length + 1)];
+        else if (suffix.StartsWith(language + ".", StringComparison.Ordinal) && suffix.IndexOf('(') is > 0 and var open && suffix[^1] == ')') group = suffix[(open + 1)..^1];
+        else return suffix == language || suffix == $"{language}.{file.Parsed.BilingualLabel}";
+        return true;
     }
 
     /// <summary>

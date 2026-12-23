@@ -11,6 +11,13 @@ internal static class TestFiles
     /// <summary>按文件名解析得到的文件，与扫描的结果相同，但不需要真实存在。</summary>
     public static MediaFile Parsed(string name) => MediaScanner.Load(Path.Combine(Root, name));
 
+    /// <summary>压缩包 subs.zip 里的字幕，压缩包不需要真实存在。</summary>
+    public static MediaFile Archived(string name)
+    {
+        string archive = Path.Combine(Root, "subs.zip");
+        return new MediaFile(Path.Combine(archive, name), MediaKind.Subtitle, FileNameParser.Parse(name, MediaKind.Subtitle).Tags) { Archive = new ArchiveEntry(archive, name, "") };
+    }
+
     /// <summary>不经过解析、直接指定识别结果的文件。</summary>
     public static MediaFile Raw(string name, MediaTags? parsed = null, MediaTags? overrides = null)
         => new(Path.Combine(Root, name), MediaScanner.GetKind(name) ?? MediaKind.Video, parsed ?? MediaTags.Empty)

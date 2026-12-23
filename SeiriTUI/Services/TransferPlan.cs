@@ -92,10 +92,13 @@ public sealed class TransferPlan
         /// </summary>
         private void MarkDuplicates(int[] group)
         {
+            // 其中一个已经在目标位置（例如字幕解压后又扫描了一遍），其余的就是与已有文件重名。
+            bool occupied = group.Any(i => string.Equals(_entries[i].Source, _entries[i].Destination, StringComparison.Ordinal));
             bool hasOwner = group.Count(i => !_entries[i].File.Preview.EpisodeAssumed) == 1;
             foreach (int i in group)
             {
-                if (!hasOwner) _duplicates[i] = TransferStatus.DuplicateTarget;
+                if (occupied) _duplicates[i] = TransferStatus.TargetExists;
+                else if (!hasOwner) _duplicates[i] = TransferStatus.DuplicateTarget;
                 else if (_entries[i].File.Preview.EpisodeAssumed) _duplicates[i] = TransferStatus.AssumedEpisodeTaken;
             }
         }

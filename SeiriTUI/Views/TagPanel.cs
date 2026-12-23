@@ -215,7 +215,7 @@ public sealed class TagPanel : View
             _isUpdating = false;
         }
 
-        _originalName.Text = file?.Name ?? "";
+        _originalName.Text = file?.Archive is { } archive ? $"{archive.Location}/{file.Name}" : file?.Name ?? "";
         _targetName.Text = file?.Preview.RelativePath ?? "";
         var (note, level) = Describe(file);
         _note.Text = note;
