@@ -236,6 +236,66 @@ public class FileNameSampleTests
         [Group] Show 05 [1080p][Group7].mkv | E=5
         [DBD-Raws][某动画][25-36TV+特典映像][BOX3][1080P][BDRip].mkv | E=25;N=36
         [Group] Show - 05 [Ver 2][1080p].mkv | E=5
+        // 花絮写在方括号外
+        [IrizaRaws] Blue Lock - 01 (BDRip 1920x1080 x264 10bit FLAC).mkv | T=Blue Lock;E=1
+        [IrizaRaws] Blue Lock NCOP - 01 (BDRip 1920x1080 x264 10bit FLAC).mkv | T=Blue Lock;E=
+        [IrizaRaws] Blue Lock Character PV - 01 (BDRip 1920x1080 x264 10bit FLAC).mkv | T=Blue Lock;E=
+        [Kirion] AoButa - NCED - 01 (BD 1280x720 x264 QAAC).mp4 | T=AoButa;E=;A=AAC;R=720p
+        [Beatrice-Raws] Sousou no Frieren 01 [BDRip 1920x1080 HEVC TrueHD].mkv | T=Sousou no Frieren;E=1
+        [Beatrice-Raws] Sousou no Frieren (Creditless ED 01) [BDRip 1920x1080 HEVC TrueHD].mkv | T=Sousou no Frieren;E=
+        [Beatrice-Raws] Sousou no Frieren (EP 01 web preview) [BDRip 1920x1080 HEVC TrueHD].mkv | T=Sousou no Frieren;E=
+        [Yousei-raws] Nisekoi 2 03 [BDrip 1920x1080 x264 FLAC].mkv | T=Nisekoi 2;E=3
+        [Yousei-raws] Nisekoi 2 (Creditless ED 3) [BDrip 1920x1080 x264 FLAC].mkv | T=Nisekoi 2;E=
+        [smol] Monogatari - S01E01 (BD 1080p HEVC Opus) [23F0CB6A].mkv | T=Monogatari;S=1;E=1
+        [smol] Monogatari - S01 NCED 01 - Kimi no Shiranai Monogatari (BD 1080p HEVC Opus) [6090B25D].mkv | T=Monogatari;S=1;E=
+        Link Click - Season 1 Trailer 1.mkv | T=Link Click;S=1;E=
+        [Snow-Raws] 22／7 MENU03-01 (BD 1920x1080 HEVC-YUV420P10 FLAC).mkv | T=22／7;E=
+        [HYSUB]Shin Ikki Tousen[BDMenu][01][MP4][1280X720].mp4 | T=Shin Ikki Tousen;E=
+        [Kaleido-subs] ATRI -My Dear Moments- - NCED1 - (BD 1080p HEVC x265 10-bit Opus 2.0) [D5306A53].mkv | T=ATRI -My Dear Moments-;E=
+        [VCB-Studio] White Album [07 Movie Ver.][Hi10p_720p][x264_flac].mkv | T=White Album;E=
+        [VCB-Studio] Tensei Shitara Slime Datta Ken 2nd Season [34(Non Telop Ver.)][Ma10p_1080p][x265_flac].mkv | S=2;E=34
+        [AI-Raws&ANK-Raws] BanG Dream! It's MyGO!!!!! ノンクレジットED (BD HEVC 1920x1080 FLAC)[3518FE5D].mkv | T=BanG Dream! It's MyGO!!!!!;E=
+        [DHR&DMG][TARI TARI][NCED Ver.1.0][BDRip][1080P][AVC_P10_FLAC].mkv | T=TARI TARI;E=;C=
+        // 与花絮名称相同的普通单词
+        Trailer Park Boys 05 [1080p].mkv | T=Trailer Park Boys;E=5
+        The.Menu.2022.1080p.BluRay.x264-GRP.mkv | T=The Menu 2022;E=
+        [Group] OP 985 [1080p].mkv | E=985
+        [字幕组][某动画][05][1080P][ED2K].mkv | E=5
+        [Group][Show][01-12][BDRip][TV+PV+CM].mkv | E=1;N=12
+        // 没写 p 的分辨率
+        [Mabors Sub]Show by Rock!![GB&BIG5](BDrip_1080_AVC_yuv420p10_FLAC).mkv | T=Show by Rock!!;E=;R=1080p;V=x264;B=10bit
+        [Mabors Sub&MGRT] Aoki Hagane no Arpeggio -Ars Nova- Cadenza (BDRip 1080 HEVC-YUV420P10 FLAC) [GB&BIG5].mkv | E=;R=1080p
+        [HorribleSubs] Parasyte - the maxim 1-24 [1080] (Unofficial Batch).mkv | T=Parasyte - the maxim;E=1;N=24;R=1080p
+        [Group][One Piece][1080][1080P][GB].mkv | T=One Piece;E=1080;R=1080p
+        [Group] Detective Conan - 720 [GB].mkv | E=720;R=
+        [UQW+NutWorld] Babylon - Ep01 [BDRip1080p AVC-YUV420P10 FLAC].mkv | E=1;R=1080p;Q=BDRip
+        Kanon 2006 Bluray Vol.1-5 Fin 1920x1080p24 x264 Hi10P FLAC-mawen1250.mkv | E=;R=1080p
+        // 早期发布组的写法
+        Toradora! EP01 [BD 1080p 23.976fps AVC-yuv420p10 FLAC] - VCB-Studio & mawen1250.mkv | T=Toradora!;E=1;G=VCB-Studio & mawen1250
+        Toradora! CM01 [BD 720p 23.976fps AVC-yuv420p10 FLAC] - VCB-Studio & mawen1250.mkv | T=Toradora!;E=
+        [VCB-S&philosophy-raws][Unlimited Fafnir][BDRIP][03][HEVC Main10P FLAC][1920X1080].mkv | T=Unlimited Fafnir;E=3;V=x265;B=10bit;R=1080p
+        Whisper_of_the_Heart_(1995)_[1080p,BluRay,flac,dts,x264]_-_THORA.mkv | T=Whisper of the Heart (1995);G=THORA
+        【极影字幕社】某动画 第03集 GB_CN HEVC10bit_opus 1080p.mkv | E=3;V=x265;B=10bit;A=OPUS
+        【极影字幕社】★7月新番 某动画 第05话 GB 1080P MP4.mkv | T=某动画;E=5
+        [neoHEVC] [v2] Slow Loop [Season 1] [BD 1080p x265 HEVC AAC].mkv | T=Slow Loop;S=1;G=neoHEVC
+        [GM-Team][国漫][仙逆][Renegade Immortal][2023][172][AVC][GB][1080P].mp4 | T=仙逆;E=172;L=zh-Hans
+        [GM-Team][国漫][第一序列 第2季][The First Order 2nd Season][2026][01][AVC][GB][1080P].mp4 | T=第一序列;S=2;E=1
+        [Boku dake ga Inai Machi][01][BDRIP][1080P][H264_FLAC_AC3].mkv | T=Boku dake ga Inai Machi;E=1;G=
+        [某某字幕组][01][1080P].mkv | T=;E=1;G=某某字幕组
+        // 小数集与片名里的数字
+        [DMG&LKSUB] Strike the Blood - 12.5 (Recap) [720p][BIG5].mkv | T=Strike the Blood;E=
+        [MagicStar] Oretachi no Hakone Ekiden EP07.5 [WEBDL] [1080p] [JPN_SUB].mkv | T=Oretachi no Hakone Ekiden;E=
+        [ANK-Raws] Classroom☆Crisis OVA 05.5.mkv | T=Classroom☆Crisis;S=0;E=
+        Show.S01E05.5.1CH.1080p.mkv | S=1;E=5
+        [BAWS] Detective Conan - 159「屋形船 釣りショック」(Remaster 1080p).mkv | T=Detective Conan;E=159
+        [bonkai77] 5 Centimeters Per Second (2007) [DUAL-AUDIO] [x265] [HEVC] [10bit].mkv | T=5 Centimeters Per Second (2007);E=
+        [Reaktor] 91 Days [1080p][BD][x265][10-bit][Dual-Audio].mkv | T=91 Days;E=
+        [Group] 05 Title [1080p].mkv | E=5
+        [IrizaRaws] Level 1 Dakedo Unique Skill de Saikyou Desu (BDRip 1920x1080 x264 10bit FLAC).mkv | T=Level 1 Dakedo Unique Skill de Saikyou Desu;E=
+        [Group] Show 5 END [1080p].mkv | T=Show;E=5
+        [Group] Show 5 GB [1080p].mkv | T=Show;E=5
+        [HorribleSubs] Marginal#4: Kiss kara Tsukuru Big Bang - 05 [1080p].mkv | T=Marginal#4: Kiss kara Tsukuru Big Bang;E=5
+        [Coalgirls]_Gochuumon_wa_Usagi_Desu_ka_Second_Season_03_(1280x720_Blu-ray_FLAC).mkv | T=Gochuumon wa Usagi Desu ka;S=2;E=3
         // 语言缩写
         Show.S01E05.pt.srt | L=por;T=Show
         Show.S01E05.por.srt | L=por
