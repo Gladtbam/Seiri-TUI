@@ -360,6 +360,70 @@ public class FileNameSampleTests
         Show - 01 [简繁日内封字幕].ass | L=zh;D=中日双语
         Show - 01.eng-us.srt | L=eng
         Show - 01.scjp.ass | L=zh-Hans;D=简日双语
+
+        // 集数后面直接跟分号或括号
+        You're Under Arrest. TV S1 (1996) 05; DVD_480P.mp4 | S=1;E=5;R=480p;Q=DVD
+        Hayate no Gotoku ! (TV S1 2007). 01; BD_720P.mp4 | S=1;E=1;T=Hayate no Gotoku !;Q=BD
+        YuYu Hakusho. TV (1992) 001; BD_720P_h264_aac.mp4 | E=1;T=YuYu Hakusho. TV (1992);A=AAC
+        OVA 2014-06-18 Ani-san - 1; BD_720P.mp4 | S=0;E=1
+        Film 1999-04-24. CM 01; BD_480P.mp4 | E=
+        Film 2015-11-21. IV 01; 1080P_h264_aac.mp4 | E=
+        Show. TV (2012) 05.5; 1080P_h265_flac.mkv | E=
+        [Grp] Steins;Gate 0 - 05 [1080p].mkv | E=5;G=Grp
+        [Grp] CHAOS;HEAD 03 [720p].mkv | E=3
+        【10月】与暗黑召唤师秘密恋爱中 12（完结）【TV版】.mp4 | E=12;T=与暗黑召唤师秘密恋爱中;G=
+        【10月新番】某动画 12【1080P】.mp4 | E=12;T=某动画;R=1080p;G=
+        Menu 01(Vol.1).mkv | E=
+        Yuru Yuri 2 [Art Design01][1080p].mkv | E=;T=Yuru Yuri 2
+
+        // 开头的分类说明与联合发布的发布组
+        [jibaketa合成&音頻壓制][TVB粵語]藍色管弦樂 ／ Ao no Orchestra - 12 [粵語+無字幕][WEB 1920x1080 x264 AAC YUE].mkv | E=12;T=藍色管弦樂 ／ Ao no Orchestra;G=jibaketa合成&音頻壓制
+        [Movie]白蛇2／Green Snake[WEB-MP4／4.42G][4K][国语中字].mkv | T=白蛇2／Green Snake;G=;L=zh;R=2160p
+        [YMDR][国漫大电影][风语咒][The Wind Guardians][2018][Web-4K&1080p][HEVC][CHS-ENG].mkv | T=风语咒;G=YMDR;L=zh-Hans;D=简英双语
+        [国语] 龙珠改 (Dragon Ball Kai) [1080p][HEVC][簡字][CHS][MKV][國語][国语][中文配音][中配版] (龍珠改).mkv | G=;L=zh-Hans
+        【未央阁】【爱の夏字幕组】【高斯奥特曼】【22】【特克推进号出动（后篇）】.mkv | T=高斯奥特曼;E=22;G=未央阁
+        [Athbul-Khayal][LowPower-Raws] Fruits Basket - Prelude [arabic][BD 1080P x265 Ma10p FLAC][4A28A2A6].mkv | T=Fruits Basket - Prelude;G=Athbul-Khayal
+        [六一快乐][DBD制作组][喜羊羊与灰太狼／Pleasant Goat and Big Big Wolf][001-530TV全集][1080P][WEB-DL][H264].mkv | T=喜羊羊与灰太狼／Pleasant Goat and Big Big Wolf;E=1;N=530
+        [动漫国字幕组x轻之国度字幕组]★OVA[噬血狂袭／Strike The Blood][OVA02][720P][简体][MP4].mkv | S=0;E=2;T=噬血狂袭／Strike The Blood
+
+        // 合集、特别篇与第几部电影
+        [CoolFansSub][冷番补完字幕组][我与我 两个绿蒂][わたしとわたし ふたりのロッテ][1991][TV 01-29Fin][720p][内封简繁中字].mkv | T=我与我 两个绿蒂;E=1;N=29;L=zh;D=
+        [philosophy-raws][Samurai 7][BDRIP][1080p 10bit(HEVC)][TV 01-26+SP][Beta].mkv | T=Samurai 7;E=1;N=26
+        [诸神字幕组][重返17岁][ReLIFE][BDRip][01-13全][简繁日文字幕][1080P][HEVC MKV].mkv | E=1;N=13;D=中日双语
+        【动漫国&KNA&轻之国度字幕组】★07月新番[Re:从零开始的异世界生活][26-38+SP26-38(前半全集)][1080P][简体][MP4].mkv | E=26;N=38
+        【极影字幕+轻之国度】笨蛋测验召唤兽2 OVA+第01-13集 GB_CN AV1_opus 1080p 翻新版.mkv | S=;E=1;N=13;T=笨蛋测验召唤兽2
+        [UHA-WINGS][Asagao to Kase-san][OVA&MV][BDRip 1920x1080 AAC MKV].mkv | S=0;E=;T=Asagao to Kase-san
+        [jibaketa]KimiSen 2 - SP (AT-X 1440x1080i AVC AAC).mkv | S=0;E=;T=KimiSen 2
+        [Asenshi] Heya Camp - SP [BD 1080p AAC] [BD14E08E].mkv | S=0;E=;T=Heya Camp
+        [LowPower-Raws] 劇場版 生徒会役員共 2 (BD 720P x265 Ma10p AAC).mkv | E=;T=劇場版 生徒会役員共 2
+        [银色子弹字幕组][名侦探柯南][剧场版29 高速公路的堕天使][简日双语MP4][BDRIP][1080P].mkv | E=;T=名侦探柯南;L=zh-Hans;D=简日双语
+
+        // 片名、别名与编号里的数字
+        [7³ACG & ktnbytes] Hataraku Maou-sama!! はたらく魔王さま!! S2 [BDRip 1080p AV1 OPUS]  (The Devil is a Part-Timer! 2).mkv | S=2;E=
+        [XKsub&VCB-Studio] SSSS.DYNAZENON [DTS Headphone X Sound Check 2][Ma10p_1080p][x265_flac].mkv | E=;T=SSSS.DYNAZENON
+        SECL-2611.mkv | E=
+        [FLE] Boku no Hero Academia S01v2 (BD 1080p HEVC x265 Opus) [Dual Audio].mkv | S=1;E=;T=Boku no Hero Academia
+        [华盟字幕社&千夏字幕组][狼与香辛料_Spice and Wolf: Merchant Meets the Wise Wolf][第25v2话][1080p_AVC][简体].mkv | E=25
+
+        [Skymoon-Raws] Shingeki no Kyojin - The Final Season - 15 [ViuTV][WEB-DL][1080p][AVC AAC].mp4 | S=;E=15;T=Shingeki no Kyojin - The Final Season
+        Show.Season-2.E05.mkv | S=2;E=5
+
+        // 正片的另一个版本和单独成括号的特典
+        [VCB-Studio] Macross Frontier [01 (Deculture Ver.)][Ma10p_1080p][x265_flac].mkv | E=1;T=Macross Frontier
+        [VCB-S&philosophy-raws][Date A Live][BDRIP][10(BDBOX Ver.)][Hi10P FLAC][1920X1080].mkv | E=10;T=Date A Live
+        [VCB-Studio] PERSONA5 the Animation [27(Dark Sun...)][Ma10p_1080p][x265_flac_aac].mkv | E=27
+        [DBD-Raws][Ultraman Omega][Special Recap][01][1080P][BDRip][HEVC-10bit][FLAC].mkv | E=;T=Ultraman Omega
+        [DBD-Raws][Ultraman Omega][Interview][01][1080P][BDRip][HEVC-10bit][FLAC].mkv | E=;T=Ultraman Omega
+        [1080P][DBD制作组&离谱Sub][龙珠GT][特典映像][01][Remux][AC3].mkv | E=;T=龙珠GT
+        [1080P][DBD制作组&离谱Sub][龙珠GT][特别篇][悟空外传! 勇气的证明四星珠!][HEVC-10bit][简体内嵌][AC3].mkv | S=0;E=;T=龙珠GT
+
+        // 语言
+        [Kisssub&LPSub]Karakai Jouzu no Takagi-san S3[02][HEVC AAC][1080p][JPCH].mkv | S=3;E=2;L=zh;D=中日双语
+        [TV版] 某动画 - 12 END [简／繁] (1080p H.264 AAC).mkv | E=12;L=zh;D=;T=某动画
+        [华盟字幕社][热诚传说X／Tales of Zestiria the X][17-20][简][720P][MP4].mkv | E=17;N=20;L=zh-Hans
+        [酷漫404][堀与宫村][01-13][1080P][BDrip][简日对白字幕+特效注解字幕(内嵌+外挂)][HEVC-10bit FLAC][MKV].mkv | L=zh-Hans;D=简日双语
+        [DBD-Raws][Pigsy Eats Watermelon][1080P][BDRip][HEVC-10bit][CH&EN][FLAC].mkv | L=zh;D=中英双语
+        [Haruhana&MingYSub] Watashi wo Tabetai, Hitodenashi - 10 [WebRip][HEVC-10bit 1080p][CHI_JPN].mkv | E=10;L=zh;D=中日双语
         """;
 
     public static TheoryData<string, string> Cases()

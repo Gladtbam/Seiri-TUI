@@ -5,7 +5,7 @@ namespace SeiriTUI.Services;
 /// <summary>识别文件名中的字幕语言标识，并转换为标准代码。</summary>
 public static partial class SubtitleLanguage
 {
-    private const string Suffix = "(?:中文|双语|雙語|双字|雙字|字幕|内嵌|內嵌|内封|內封|外挂|外掛)*";
+    private const string Suffix = "(?:中文|中字|双语|雙語|多语|多語|双字|雙字|对白|對白|字幕|内嵌|內嵌|内封|內封|外挂|外掛)*";
 
     // ---------- 单语标识 ----------
 
@@ -22,7 +22,7 @@ public static partial class SubtitleLanguage
     // 其余缩写容易与标题中的普通单词混淆（如 it、id、de），只在文件名末尾或单独的括号里识别。
     // 地区（pt-BR、es-419）和各语言的写法分开，放在最后只匹配一次。
     private const string TrailingOnly =
-        "(?:(?<sc>cn)|(?<tc>tw|hk)|(?<zh>zh|chi|zho|chinese|中文(?:字幕)?|中字)" +
+        "(?:(?<sc>cn|简|簡)|(?<tc>tw|hk|繁)|(?<zh>zh|chi|zho|chinese|中文(?:字幕)?|(?:[国國粤粵][语語])?中字)" +
         "|(?<ko>ko|kor|kr|korean|한국어|(?:韩文|韓文|韩语|韓語)(?:字幕)?)|(?<ru>ru|rus|russian)|(?<es>es|spa|spanish)" +
         "|(?<fr>fr|fre|fra|french)|(?<de>de|ger|deu|german)|(?<it>it|ita|italian)|(?<pt>pt|por|portuguese)" +
         "|(?<th>th|tha|thai)|(?<vi>vi|vie|vietnamese)|(?<ar>ar|ara|arabic)|(?<id>id|ind|indonesian)" +
@@ -49,7 +49,7 @@ public static partial class SubtitleLanguage
     private const string Hant = "zh[-_](?:hant|tw|hk)";
     private const string Chs = $"(?:chs{Join}?|(?:sc|gb|cn|{Hans}){Join})";
     private const string Cht = $"(?:cht{Join}?|(?:tc|big5|{Hant}){Join})";
-    private const string Zh = "(?:zh|chi|zho)";
+    private const string Zh = "(?:zh|chi?|zho)";
     private const string Ja = "(?:jpn?|jap?)";
     private const string En = "eng?"; // 后面不接 gb：en-GB 是英式英语
 
@@ -59,17 +59,17 @@ public static partial class SubtitleLanguage
         $"|(?<se>{Chs}{En}|{En}{Join}(?:sc|chs|cn|{Hans}))" +
         $"|(?<te>{Cht}{En}|{En}{Join}(?:tc|cht|big5|{Hant}))" +
         $"|(?<both>(?:chs|sc|gb){Join}?(?:cht|tc|big5)|(?:cht|tc|big5){Join}?(?:chs|sc|gb))" +
-        $"|(?<ce>{Zh}{Join}{En}|{En}{Join}{Zh})|(?<cj>{Zh}{Join}{Ja}|{Ja}{Join}{Zh})";
+        $"|(?<ce>{Zh}{Join}{En}|{En}{Join}{Zh})|(?<cj>{Zh}{Join}{Ja}|{Ja}{Join}{Zh}|jpch|chjp)";
 
     // 简日、简体&英文、中英双字。"中英""中日"没有写明简繁；"简繁日"两者都有，同样写成 zh。
     private const string Jian = $"(?:简|簡)(?:体|體|中)?(?:中文)?{Join}?";
     private const string Fan = $"繁(?:体|體|中)?(?:中文)?{Join}?";
     private const string Ri = "日(?:文|语|語)?";
     private const string Ying = "英(?:文|语|語)?";
-    private const string Both = "(?:[简簡]繁|繁[简簡])(?:中文)?";
+    private const string Both = "(?:[简簡](?:(?:体|體|中)?[&＆/／、_+])?繁|繁(?:(?:体|體|中)?[&＆/／、_+])?[简簡])(?:体|體|中)?(?:中文)?";
     private const string BilingualChinese =
-        $"(?:(?<cj>{Both}{Ri})|(?<ce>{Both}{Ying})|(?<both>{Both})" +
-        $"|(?<sj>{Jian}{Ri})|(?<tj>{Fan}{Ri})|(?<se>{Jian}{Ying})|(?<te>{Fan}{Ying})|(?<ce>中文?{Join}?{Ying})|(?<cj>中文?{Join}?{Ri})){Suffix}";
+        $"(?:内封|內封|内嵌|內嵌|外挂|外掛)?(?:(?<cj>{Both}{Ri})|(?<ce>{Both}{Ying})|(?<both>{Both})" +
+        $"|(?<sj>{Jian}{Ri})|(?<tj>{Fan}{Ri})|(?<se>{Jian}{Ying})|(?<te>{Fan}{Ying})|(?<ce>中文?{Join}?{Ying})|(?<cj>中文?{Join}?{Ri})){Suffix}(?:mp4|mkv)?";
 
     /// <summary>双语标识对应的语言代码与标签。</summary>
     private static readonly (string Group, string Code, string Label)[] BilingualNames =
@@ -93,10 +93,11 @@ public static partial class SubtitleLanguage
     [GeneratedRegex($@"(?:{Before}(?:{BilingualCode})|(?<![\p{{IsCJKUnifiedIdeographs}}\p{{IsHiragana}}\p{{IsKatakana}}])(?:{BilingualChinese})){After}", Options)]
     private static partial Regex BilingualAnywhere();
 
-    [GeneratedRegex($"{Before}(?<sc>{Simplified}){After}", Options)]
+    // 单独一个字只有在括号里才算：[简][720P]。
+    [GeneratedRegex($@"{Before}(?<sc>{Simplified}){After}|(?<=[\[(])(?<sc>[简簡])(?=[\])])", Options)]
     private static partial Regex SimplifiedAnywhere();
 
-    [GeneratedRegex($"{Before}(?<tc>{Traditional}){After}", Options)]
+    [GeneratedRegex($@"{Before}(?<tc>{Traditional}){After}|(?<=[\[(])(?<tc>繁)(?=[\])])", Options)]
     private static partial Regex TraditionalAnywhere();
 
     [GeneratedRegex($"{Before}(?<en>{English}){After}", Options)]

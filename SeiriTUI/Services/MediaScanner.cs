@@ -18,7 +18,7 @@ public static class MediaScanner
     {
         var kind = GetKind(path) ?? throw new ArgumentException($"不支持的文件类型：{path}", nameof(path));
         var parsed = FileNameParser.Parse(Path.GetFileName(path), kind);
-        return new MediaFile(path, kind, parsed.Tags, parsed.MovieTitle);
+        return new MediaFile(path, kind, parsed.Tags, parsed.MovieTitle) { IsAlternateVersion = parsed.IsAlternateVersion };
     }
 
     public static MediaKind? GetKind(string path) => Path.GetExtension(path).ToLowerInvariant() switch

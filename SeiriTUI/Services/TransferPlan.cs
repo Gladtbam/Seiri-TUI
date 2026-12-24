@@ -18,6 +18,9 @@ public enum TransferStatus
     /// <summary>没有识别到集数的文件与已识别的文件重名，只有前者不处理</summary>
     AssumedEpisodeTaken,
 
+    /// <summary>某一集的另一个版本与正片重名，只有前者不处理</summary>
+    AlternateVersionTaken,
+
     /// <summary>几个文件互相占用对方的目标名</summary>
     Cycle
 }
@@ -30,6 +33,7 @@ public sealed record TransferItem(MediaFile File, string Destination, TransferSt
         TransferStatus.TargetExists => "目标位置已有同名文件，未覆盖",
         TransferStatus.DuplicateTarget => "与其他文件的目标名相同，请修改参数或取消勾选",
         TransferStatus.AssumedEpisodeTaken => "没有识别到集数，暂定的第 1 集已有对应文件，请填写集数或取消勾选",
+        TransferStatus.AlternateVersionTaken => "这是同一集的另一个版本，名称已由正片使用，请修改集数或取消勾选",
         TransferStatus.Cycle => "与其他文件互换名称，请先把其中一个改成别的集数",
         _ => null
     };
@@ -87,20 +91,23 @@ public sealed class TransferPlan
         }
 
         /// <summary>
-        /// 重名的文件都不处理，否则会丢文件。例外：只有一个文件的集数是确实识别到的，其余（总集篇 12.5、NCOP 等）
-        /// 只是暂按第 1 集命名，这时让出名称的是后者，真正的第 1 集照常处理。
+        /// 重名的文件都不处理，否则会丢文件。例外：其中一个明显比其余的更应该使用这个名称，这时只有其余的让出。
+        /// 依次是：普通正片、写明是另一个版本的（[23(Non Telop Ver.)]）、没认出集数而暂按第 1 集命名的（总集篇 12.5、NCOP）。
         /// </summary>
         private void MarkDuplicates(int[] group)
         {
             // 其中一个已经在目标位置（例如字幕解压后又扫描了一遍），其余的就是与已有文件重名。
             bool occupied = group.Any(i => string.Equals(_entries[i].Source, _entries[i].Destination, StringComparison.Ordinal));
-            bool hasOwner = group.Count(i => !_entries[i].File.Preview.EpisodeAssumed) == 1;
+            int best = group.Min(Rank);
+            bool hasOwner = group.Count(i => Rank(i) == best) == 1;
             foreach (int i in group)
             {
                 if (occupied) _duplicates[i] = TransferStatus.TargetExists;
                 else if (!hasOwner) _duplicates[i] = TransferStatus.DuplicateTarget;
-                else if (_entries[i].File.Preview.EpisodeAssumed) _duplicates[i] = TransferStatus.AssumedEpisodeTaken;
+                else if (Rank(i) > best) _duplicates[i] = _entries[i].File.Preview.EpisodeAssumed ? TransferStatus.AssumedEpisodeTaken : TransferStatus.AlternateVersionTaken;
             }
+
+            int Rank(int i) => _entries[i].File.Preview switch { { EpisodeAssumed: true } => 2, { AlternateVersion: true } => 1, _ => 0 };
         }
 
         public List<TransferItem> Run()

@@ -69,8 +69,12 @@ public static class NameBuilder
         name = SafeFileName(name);
         return new NamePreview(
             options.UseSeasonFolder ? Path.Combine($"Season {season:D2}", name) : name,
-            EpisodeAssumed: tags.Episode is null);
+            EpisodeAssumed: tags.Episode is null,
+            AlternateVersion: IsAlternateVersion(file));
     }
+
+    /// <summary>用户指定了集数就以用户的为准，不再让出名称。</summary>
+    private static bool IsAlternateVersion(MediaFile file) => file.IsAlternateVersion && file.Overrides.Episode is null;
 
     private static NamePreview BuildMovie(MediaFile file, MediaTags parsed, NamingOptions options)
     {
@@ -85,7 +89,7 @@ public static class NameBuilder
     private static NamePreview BuildSubtitle(MediaFile file, List<(MediaFile File, MediaTags Tags)> videos, NamingOptions options)
     {
         var tags = MediaTags.Merge(file.Overrides, options.Global, file.Parsed);
-        var video = MatchVideo(tags, videos);
+        var video = MatchVideo(file, tags, videos);
         string baseName = video is not null
             ? Path.GetFileNameWithoutExtension(video.Name)
             : EpisodeName(tags, tags.Season ?? 1);
@@ -97,7 +101,7 @@ public static class NameBuilder
             : [tags.ReleaseGroup, tags.Language];
         string suffix = string.Concat(parts.Where(part => part is not null).Select(part => $".{part}"));
 
-        return new NamePreview(SafeFileName($"{baseName}{suffix}{file.Extension}"), video, EpisodeAssumed: tags.Episode is null);
+        return new NamePreview(SafeFileName($"{baseName}{suffix}{file.Extension}"), video, EpisodeAssumed: tags.Episode is null, AlternateVersion: IsAlternateVersion(file));
     }
 
     /// <summary>
@@ -122,9 +126,12 @@ public static class NameBuilder
     /// <summary>
     /// 匹配同一季同一集的视频。字幕和视频常常只有一方写明季数，这时只要不产生歧义就按集数匹配。
     /// </summary>
-    private static MediaFile? MatchVideo(MediaTags wanted, List<(MediaFile File, MediaTags Tags)> videos)
+    private static MediaFile? MatchVideo(MediaFile subtitle, MediaTags wanted, List<(MediaFile File, MediaTags Tags)> videos)
     {
-        var sameEpisode = videos.Where(video => (video.Tags.Episode ?? 1) == (wanted.Episode ?? 1)).ToList();
+        // 同一集有几个视频时，确实识别到集数的优先于暂按第 1 集的花絮，版本相同的优先于另一个版本。
+        var sameEpisode = videos.Where(video => (video.Tags.Episode ?? 1) == (wanted.Episode ?? 1))
+            .OrderBy(video => video.Tags.Episode is null)
+            .ThenBy(video => video.File.IsAlternateVersion != subtitle.IsAlternateVersion).ToList();
 
         var exact = sameEpisode.FirstOrDefault(video => (video.Tags.Season ?? 1) == (wanted.Season ?? 1));
         if (exact.File is not null) return exact.File;

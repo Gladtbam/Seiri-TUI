@@ -199,6 +199,25 @@ public class MainViewModelTests
         viewModel.Files[1].StateMessage.Should().Contain("没有识别到集数");
     }
 
+    /// <summary>VCB-Studio 的无字幕版 [23(Non Telop Ver.)] 与 [23] 放在同一个目录里。</summary>
+    [Fact]
+    public async Task AlternateVersionDoesNotBlockTheRegularEpisode()
+    {
+        const string tags = "[Ma10p_1080p][x265_flac].mkv";
+        var viewModel = Create(Parsed($"[VCB-Studio] Slime [23(Non Telop Ver.)]{tags}"), Parsed($"[VCB-Studio] Slime [23]{tags}"));
+
+        await Execute(viewModel);
+
+        viewModel.Files.Select(file => file.State).Should().Equal(FileState.Skipped, FileState.Done);
+        viewModel.Files[0].StateMessage.Should().Contain("另一个版本");
+    }
+
+    /// <summary>整季都写成另一个版本、没有普通正片时，集数照常使用。</summary>
+    [Fact]
+    public void SeasonOfAlternateVersionsKeepsItsEpisodeNumbers()
+        => Create([.. Enumerable.Range(1, 13).Select(i => Parsed($"[VCB-S&philosophy-raws][Date A Live][BDRIP][{i:D2}(BDBOX Ver.)][Hi10P FLAC][1920X1080].mkv"))])
+            .Files.Should().OnlyContain(file => file.Conflict == null).And.OnlyContain(file => !file.Preview.EpisodeAssumed);
+
     [Fact]
     public async Task MovedFileKeepsItsNameTagsAndPreviewInTheList()
     {

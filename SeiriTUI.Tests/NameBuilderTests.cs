@@ -205,6 +205,20 @@ public class NameBuilderTests
         Build(WorkMode.Subtitle, second, Parsed("Show S01E05.ass"))[1].MatchedVideo.Should().BeNull("季数明确不同");
     }
 
+    /// <summary>同一集有另一个版本的视频，或花絮被暂定为第 1 集时，字幕仍然跟随正片；另一个版本自己的字幕跟随它自己。</summary>
+    [Theory]
+    [InlineData("[VCB-Studio] Slime [23][x265_flac].sc.ass", "[VCB-Studio] Slime [23][x265_flac].mkv")]
+    [InlineData("[VCB-Studio] Slime [23(Non Telop Ver.)][x265_flac].sc.ass", "[VCB-Studio] Slime [23(Non Telop Ver.)][x265_flac].mkv")]
+    [InlineData("[VCB-Studio] Slime [01][x265_flac].sc.ass", "[VCB-Studio] Slime [01][x265_flac].mkv")]
+    public void SubtitlesPreferTheRegularEpisode(string subtitle, string video)
+        => TestFiles.Build(WorkMode.Subtitle,
+                TestFiles.Parsed(subtitle),
+                TestFiles.Parsed("[VCB-Studio] Slime [23(Non Telop Ver.)][x265_flac].mkv"),
+                TestFiles.Parsed("[VCB-Studio] Slime [23][x265_flac].mkv"),
+                TestFiles.Parsed("[VCB-Studio] Slime NCOP [x265_flac].mkv"),
+                TestFiles.Parsed("[VCB-Studio] Slime [01][x265_flac].mkv"))[0]
+            .MatchedVideo!.Name.Should().Be(video);
+
     [Fact]
     public void UnmatchedSubtitleFallsBackToEpisodeName()
         => Build(WorkMode.Subtitle, Parsed("Show 01.mkv"), Parsed("[Sub] Show [99][CHS].ass"))[1].RelativePath.Should().Be("Show - S01E99.Sub.zh-Hans.ass");

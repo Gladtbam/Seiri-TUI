@@ -101,7 +101,7 @@ public static partial class SubtitleArchive
         string archiveName = RemoveHiddenCharacters(Path.GetFileNameWithoutExtension(entry.ArchivePath));
         tags = FillFrom(archiveName, tags);
         tags = tags with { ShowName = tags.ShowName ?? ParseContainer(archiveName).ShowName };
-        return new MediaFile(Path.Combine(entry.ArchivePath, parts[^1]), MediaKind.Subtitle, tags, parsed.MovieTitle) { Archive = entry };
+        return new MediaFile(Path.Combine(entry.ArchivePath, parts[^1]), MediaKind.Subtitle, tags, parsed.MovieTitle) { Archive = entry, IsAlternateVersion = parsed.IsAlternateVersion };
     }
 
     private static MediaTags FillFrom(string container, MediaTags tags)

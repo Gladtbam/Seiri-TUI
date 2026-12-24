@@ -7,10 +7,10 @@ namespace SeiriTUI.Tests;
 /// <summary>执行前的检查。这里的每一种情况，漏掉都意味着用户丢失文件。</summary>
 public class TransferPlanTests
 {
-    private static MediaFile File(string name, string target, bool assumed = false)
+    private static MediaFile File(string name, string target, bool assumed = false, bool alternate = false)
     {
         var file = TestFiles.Raw(name);
-        file.Preview = new NamePreview(target, EpisodeAssumed: assumed);
+        file.Preview = new NamePreview(target, EpisodeAssumed: assumed, AlternateVersion: alternate);
         return file;
     }
 
@@ -52,6 +52,25 @@ public class TransferPlanTests
     public void AssumedEpisodesGiveWayToTheRecognizedOne(TransferMode mode)
         => Describe(Plan(mode, [File("NCOP.mkv", "S01E01.mkv", assumed: true), File("01.mkv", "S01E01.mkv"), File("12.5.mkv", "S01E01.mkv", assumed: true)]))
             .Should().Equal(("NCOP.mkv", TransferStatus.AssumedEpisodeTaken), ("01.mkv", TransferStatus.Ready), ("12.5.mkv", TransferStatus.AssumedEpisodeTaken));
+
+    [Theory]
+    [InlineData(TransferMode.Move)]
+    [InlineData(TransferMode.Copy)]
+    [InlineData(TransferMode.HardLink)]
+    public void AlternateVersionGivesWayToTheRegularEpisode(TransferMode mode)
+        => Describe(Plan(mode, [File("23(NC Ver.).mkv", "S01E23.mkv", alternate: true), File("23.mkv", "S01E23.mkv")]))
+            .Should().Equal(("23(NC Ver.).mkv", TransferStatus.AlternateVersionTaken), ("23.mkv", TransferStatus.Ready));
+
+    [Fact]
+    public void OnlyAlternateVersionStillOutranksAssumedEpisodes()
+        => Describe(Plan(TransferMode.Move, [File("01(TV Ver.).mkv", "S01E01.mkv", alternate: true), File("NCOP.mkv", "S01E01.mkv", assumed: true)]))
+            .Should().Equal(("01(TV Ver.).mkv", TransferStatus.Ready), ("NCOP.mkv", TransferStatus.AssumedEpisodeTaken));
+
+    /// <summary>只有长版和电视版、没有普通正片时，无法判断该留哪个。</summary>
+    [Fact]
+    public void TwoAlternateVersionsAreBothRejected()
+        => Plan(TransferMode.Move, [File("01(Long Ver.).mkv", "S01E01.mkv", alternate: true), File("01(TV Ver.).mkv", "S01E01.mkv", alternate: true)])
+            .Rejected.Should().HaveCount(2).And.OnlyContain(item => item.Status == TransferStatus.DuplicateTarget);
 
     /// <summary>两个文件都识别为第 1 集时无法判断该留哪个，仍然全部跳过。</summary>
     [Fact]
