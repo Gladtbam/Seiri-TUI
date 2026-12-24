@@ -1,0 +1,122 @@
+using FluentAssertions;
+using SeiriTUI.Models;
+using SeiriTUI.Services;
+
+namespace SeiriTUI.Tests;
+
+/// <summary>字幕与视频的片名写法不同，或者一个目录里有几部动画时的匹配。</summary>
+public class VideoMatcherTests
+{
+    private const string Bocchi = "[A] Bocchi the Rock [01][1080p].mkv";
+    private const string Frieren = "[VCB-Studio] Sousou no Frieren [01][Ma10p_1080p][x265_flac].mkv";
+
+    private static NamePreview Match(string subtitle, params string[] videos) => Match(TestFiles.Parsed(subtitle), null, videos);
+
+    private static NamePreview Match(MediaFile subtitle, string? globalShowName, params string[] videos)
+        => NameBuilder.Build([subtitle, .. videos.Select(TestFiles.Parsed)], new NamingOptions(WorkMode.Subtitle, new MediaTags { ShowName = globalShowName }))[0];
+
+    private static void ShouldMatch(NamePreview preview, string video)
+    {
+        preview.MatchedVideo?.Name.Should().Be(video);
+        preview.VideoAmbiguous.Should().BeFalse();
+    }
+
+    private static void ShouldBeAmbiguous(NamePreview preview)
+    {
+        preview.MatchedVideo.Should().BeNull();
+        preview.VideoAmbiguous.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("[字幕组] 葬送のフリーレン [01][CHS].ass")]
+    [InlineData("葬送的芙莉莲 第01话.cht.ass")]
+    [InlineData("01.ass")]
+    public void TitleIsIgnoredWhenThereIsOnlyOneShow(string subtitle)
+        => ShouldMatch(Match(subtitle, Frieren, "[VCB-Studio] Sousou no Frieren [02][Ma10p_1080p][x265_flac].mkv"), Frieren);
+
+    [Theory]
+    [InlineData("[VCB-Studio] Sousou no Frieren [01][Ma10p_1080p][x265_flac].sc.ass")] // 文件名相同
+    [InlineData("[VCB-Studio] Sousou no Frieren [01][Ma10p_1080p][x265_flac].SweetSub.zh-Hans.ass")] // 已经改好名
+    [InlineData("[SweetSub] Sousou no Frieren - 01 [CHS].ass")]
+    [InlineData("[SweetSub] SOUSOU-NO-FRIEREN [01][CHS].ass")]
+    public void SeveralShowsAreToldApartByName(string subtitle) => ShouldMatch(Match(subtitle, Bocchi, Frieren), Frieren);
+
+    [Fact]
+    public void DifferentTitleIsAmbiguousWhenThereAreSeveralShows()
+    {
+        var preview = Match("[S] 葬送のフリーレン [01][CHS].ass", Bocchi, Frieren);
+        ShouldBeAmbiguous(preview);
+        preview.RelativePath.Should().Be("葬送のフリーレン - S01E01.S.zh-Hans.ass", "不能用另一部动画的名称");
+    }
+
+    /// <summary>第 2 集只有一个视频，但字幕可能属于缺了第 2 集的另一部动画。</summary>
+    [Fact]
+    public void MissingEpisodeIsNotTakenFromAnotherShow()
+    {
+        string[] videos = [Bocchi, Frieren, Frieren.Replace("[01]", "[02]")];
+        Match("[S] ぼっち・ざ・ろっく！ [02][CHS].ass", videos).MatchedVideo.Should().BeNull();
+        var known = Match("[S] Bocchi the Rock! [02][CHS].ass", videos);
+        known.MatchedVideo.Should().BeNull();
+        known.VideoAmbiguous.Should().BeFalse("片名对得上，只是没有这一集的视频");
+    }
+
+    [Fact]
+    public void ShowNameFilledInByTheUserDecides()
+    {
+        var subtitle = TestFiles.Parsed("[S] 葬送のフリーレン [01][CHS].ass");
+        ShouldMatch(Match(subtitle, "Sousou no Frieren", Bocchi, Frieren), Frieren);
+        subtitle.Overrides = new MediaTags { ShowName = "sousou no frieren" };
+        var preview = Match(subtitle, null, Bocchi, Frieren);
+        ShouldMatch(preview, Frieren);
+        preview.RelativePath.Should().Be("[VCB-Studio] Sousou no Frieren [01][Ma10p_1080p][x265_flac].S.zh-Hans.ass");
+    }
+
+    /// <summary>"全局"的名称对每个视频都一样，不能让不同的动画看起来像同一部。</summary>
+    [Fact]
+    public void GlobalShowNameDoesNotMergeShows()
+        => ShouldBeAmbiguous(Match(TestFiles.Parsed("[S] 葬送のフリーレン [01][CHS].ass"), "别的名称", Bocchi, Frieren));
+
+    [Fact]
+    public void MoviesWithoutEpisodesAreToldApart()
+    {
+        const string name = "[A] Kimi no Na wa [BDRip 1080p].mkv", weather = "[A] Tenki no Ko [BDRip 1080p].mkv";
+        ShouldMatch(Match("君の名は。[CHS].ass", name), name);
+        ShouldMatch(Match("[B] Tenki no Ko [CHS].ass", name, weather), weather);
+        ShouldBeAmbiguous(Match("天気の子 [CHS].ass", name, weather));
+    }
+
+    /// <summary>花絮没有集数，片名也常常不同，不能因此把一部动画当成两部。</summary>
+    [Fact]
+    public void ExtrasAndSpecialsDoNotCountAsAnotherShow()
+        => ShouldMatch(Match("葬送のフリーレン [01][CHS].ass", Frieren, "[VCB-Studio] Frieren Mini Anime [NCOP][Ma10p_1080p].mkv", "[VCB-Studio] Frieren Mini Anime [SP01][Ma10p_1080p].mkv"), Frieren);
+
+    /// <summary>片名多了附加词的是同一系列，只有双方都有的那一集判断不了；只多一个编号的是续作。</summary>
+    [Fact]
+    public void TitleWithExtraWordsIsTheSameSeries()
+    {
+        const string regular = "[VCB-Studio] Houkago no Pleiades [{0}][Ma10p_720p].mkv";
+        string[] videos = [string.Format(regular, "01"), string.Format(regular, "02"), "[VCB-Studio] Houkago no Pleiades YouTube Ver. [01][Ma10p_720p].mkv"];
+        ShouldMatch(Match("放課後のプレアデス [02][CHS].ass", videos), videos[1]);
+        ShouldBeAmbiguous(Match("放課後のプレアデス [01][CHS].ass", videos));
+
+        string[] sequel = ["[X] Chihayafuru [01][1080p].mkv", "[X] Chihayafuru [02][1080p].mkv", "[X] Chihayafuru II [01][1080p].mkv"];
+        Match("ちはやふる [02][CHS].ass", sequel).MatchedVideo.Should().BeNull();
+        ShouldMatch(Match("[Y] Chihayafuru [01][CHS].ass", sequel), sequel[0]);
+        ShouldMatch(Match("[Y] Chihayafuru II [01][CHS].ass", sequel), sequel[2]);
+    }
+
+    /// <summary>短片名不能因为恰好是另一个片名的开头几个字母就算作同一系列。</summary>
+    [Fact]
+    public void ShortTitleIsNotAPrefixOfAnotherWord()
+        => Match("別の作品 [02][CHS].ass", "[X] C [01][1080p].mkv", "[X] Clannad [02][1080p].mkv").MatchedVideo.Should().BeNull();
+
+    [Theory]
+    [InlineData("[S] SPY×FAMILY [01][CHS].ass")]
+    [InlineData("[S] 间谍过家家 [01][CHS].ass")]
+    [InlineData("[S] ＳＰＹ x ＦＡＭＩＬＹ [01][CHS].ass")]
+    public void AlternativeTitlesAndSymbolsAreRecognised(string subtitle)
+    {
+        const string spy = "[B] 间谍过家家 ／ Spy x Family [01][1080p].mkv";
+        ShouldMatch(Match(subtitle, Bocchi, spy), spy);
+    }
+}

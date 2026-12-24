@@ -226,7 +226,7 @@ public sealed class FileTableView : View
 
         return file.Preview.MatchedVideo is { } video
             ? [($"视频 {video.Name}", Color.Gray), ($"字幕 {state.Prefix}{file.Preview.FileName}", state.Color)]
-            : [("视频 未匹配，请检查季和集", Color.BrightYellow), ($"字幕 {state.Prefix}{file.Preview.FileName}", state.Color ?? Color.BrightYellow)];
+            : [(file.Preview.VideoAmbiguous ? "视频 未匹配，同一集有几部动画，请填写名称" : "视频 未匹配，请检查季和集", Color.BrightYellow), ($"字幕 {state.Prefix}{file.Preview.FileName}", state.Color ?? Color.BrightYellow)];
     }
 
     private void DrawPlaceholder()

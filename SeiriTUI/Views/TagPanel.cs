@@ -240,7 +240,9 @@ public sealed class TagPanel : View
         { Preview.EpisodeAssumed: true } => ("没有识别到集数，暂按第 1 集命名，请确认", StatusLevel.Warning),
         _ when _viewModel.Mode == WorkMode.Subtitle => file.Preview.MatchedVideo is { } video
             ? ($"匹配视频 {video.Name}", StatusLevel.Info)
-            : ("没有匹配到同一季、同一集的视频，按剧集格式命名", StatusLevel.Warning),
+            : file.Preview.VideoAmbiguous
+                ? ("无法判断属于哪一部动画，请在“此文件”的“名称”填写视频的片名", StatusLevel.Warning)
+                : ("没有匹配到同一季、同一集的视频，按剧集格式命名", StatusLevel.Warning),
         _ => ("", StatusLevel.Info)
     };
 }

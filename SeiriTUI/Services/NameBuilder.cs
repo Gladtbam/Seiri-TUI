@@ -19,10 +19,10 @@ public static class NameBuilder
     {
         var sequence = options is { Mode: WorkMode.Series, StartEpisode: { } first } ? NumberEpisodes(files, first) : null;
         var detected = Detect(files);
-        var videos = options.Mode == WorkMode.Subtitle
-            ? files.Select((file, i) => (File: file, Tags: MediaTags.Merge(file.Overrides, options.Global, detected[i])))
-                .Where(video => video.File.Kind == MediaKind.Video).ToList()
-            : [];
+        var matcher = options.Mode == WorkMode.Subtitle
+            ? new VideoMatcher(files.Select((file, i) => (File: file, Tags: MediaTags.Merge(file.Overrides, options.Global, detected[i])))
+                .Where(video => video.File.Kind == MediaKind.Video), options.Global.ShowName)
+            : null;
         var previews = new NamePreview[files.Count];
         for (int i = 0; i < files.Count; i++)
         {
@@ -30,7 +30,7 @@ public static class NameBuilder
             previews[i] = options.Mode switch
             {
                 WorkMode.Movie => BuildMovie(file, detected[i], options),
-                WorkMode.Subtitle when file.Kind == MediaKind.Subtitle => BuildSubtitle(file, videos, options),
+                WorkMode.Subtitle when file.Kind == MediaKind.Subtitle => BuildSubtitle(file, matcher!, options),
                 WorkMode.Subtitle => new NamePreview(file.Name),
                 _ => BuildEpisode(file, detected[i], options, sequence?[i])
             };
@@ -86,10 +86,10 @@ public static class NameBuilder
     /// 视频名.[字幕组].[语言].ass；双语字幕为 视频名.[语言].双语标签(字幕组).ass。
     /// 视频保持原名，字幕留在视频所在的目录层级，因此这里不使用季文件夹。
     /// </summary>
-    private static NamePreview BuildSubtitle(MediaFile file, List<(MediaFile File, MediaTags Tags)> videos, NamingOptions options)
+    private static NamePreview BuildSubtitle(MediaFile file, VideoMatcher matcher, NamingOptions options)
     {
         var tags = MediaTags.Merge(file.Overrides, options.Global, file.Parsed);
-        var video = MatchVideo(file, tags, videos);
+        var (video, ambiguous) = matcher.Match(file, tags);
         string baseName = video is not null
             ? Path.GetFileNameWithoutExtension(video.Name)
             : EpisodeName(tags, tags.Season ?? 1);
@@ -101,7 +101,8 @@ public static class NameBuilder
             : [tags.ReleaseGroup, tags.Language];
         string suffix = string.Concat(parts.Where(part => part is not null).Select(part => $".{part}"));
 
-        return new NamePreview(SafeFileName($"{baseName}{suffix}{file.Extension}"), video, EpisodeAssumed: tags.Episode is null, AlternateVersion: IsAlternateVersion(file));
+        return new NamePreview(SafeFileName($"{baseName}{suffix}{file.Extension}"), video,
+            EpisodeAssumed: tags.Episode is null, AlternateVersion: IsAlternateVersion(file), VideoAmbiguous: ambiguous);
     }
 
     /// <summary>
@@ -121,23 +122,6 @@ public static class NameBuilder
         else if (suffix.StartsWith(language + ".", StringComparison.Ordinal) && suffix.IndexOf('(') is > 0 and var open && suffix[^1] == ')') group = suffix[(open + 1)..^1];
         else return suffix == language || suffix == $"{language}.{file.Parsed.BilingualLabel}";
         return true;
-    }
-
-    /// <summary>
-    /// 匹配同一季同一集的视频。字幕和视频常常只有一方写明季数，这时只要不产生歧义就按集数匹配。
-    /// </summary>
-    private static MediaFile? MatchVideo(MediaFile subtitle, MediaTags wanted, List<(MediaFile File, MediaTags Tags)> videos)
-    {
-        // 同一集有几个视频时，确实识别到集数的优先于暂按第 1 集的花絮，版本相同的优先于另一个版本。
-        var sameEpisode = videos.Where(video => (video.Tags.Episode ?? 1) == (wanted.Episode ?? 1))
-            .OrderBy(video => video.Tags.Episode is null)
-            .ThenBy(video => video.File.IsAlternateVersion != subtitle.IsAlternateVersion).ToList();
-
-        var exact = sameEpisode.FirstOrDefault(video => (video.Tags.Season ?? 1) == (wanted.Season ?? 1));
-        if (exact.File is not null) return exact.File;
-
-        var compatible = sameEpisode.Where(video => video.Tags.Season is null || wanted.Season is null).ToList();
-        return compatible.Select(video => video.Tags.Season).Distinct().Count() == 1 ? compatible[0].File : null;
     }
 
     /// <summary>按列表顺序编号，外挂字幕、音轨与同名视频共用一个集号。</summary>

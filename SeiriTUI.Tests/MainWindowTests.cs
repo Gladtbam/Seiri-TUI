@@ -232,6 +232,20 @@ public sealed class MainWindowTests : IDisposable
         name.Text.Should().Be("First");
     }
 
+    /// <summary>目录里有几部动画、片名又对不上时，按提示在"此文件"填写名称就能匹配。</summary>
+    [Fact]
+    public void FillingInTheShowNameMatchesAnAmbiguousSubtitle()
+    {
+        Load("[A] Bocchi the Rock [01].mkv", "[B] Sousou no Frieren [01].mkv", "[S] 葬送のフリーレン [01][CHS].ass");
+        _viewModel.Mode = WorkMode.Subtitle;
+        Descendants(Tags).OfType<Label>().Select(label => label.Text).Should().Contain(text => text.Contains("无法判断属于哪一部动画"));
+
+        ((TextField)Editors("名称")[1]).Text = "Sousou no Frieren";
+
+        _viewModel.VisibleFiles.Single().Preview.MatchedVideo!.Name.Should().Be("[B] Sousou no Frieren [01].mkv");
+        Descendants(Tags).OfType<Label>().Select(label => label.Text).Should().NotContain(text => text.Contains("无法判断属于哪一部动画"));
+    }
+
     [Fact]
     public void GlobalEpisodeColumnIsTheStartEpisode()
     {

@@ -70,7 +70,8 @@ public sealed class MediaFile(string path, MediaKind kind, MediaTags parsed, str
 /// <param name="MatchedVideo">字幕模式下匹配到的视频</param>
 /// <param name="EpisodeAssumed">没有识别到集数，暂按第 1 集命名</param>
 /// <param name="AlternateVersion">是这一集的另一个版本，而且用户没有另外指定集数</param>
-public sealed record NamePreview(string RelativePath, MediaFile? MatchedVideo = null, bool EpisodeAssumed = false, bool AlternateVersion = false)
+/// <param name="VideoAmbiguous">有同一集的视频，但无法判断字幕属于哪一部动画，因此没有匹配</param>
+public sealed record NamePreview(string RelativePath, MediaFile? MatchedVideo = null, bool EpisodeAssumed = false, bool AlternateVersion = false, bool VideoAmbiguous = false)
 {
     public static readonly NamePreview Empty = new("");
 
