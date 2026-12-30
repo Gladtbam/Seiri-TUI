@@ -395,7 +395,7 @@ public sealed class SubtitleArchiveTests : IDisposable
         string extracted = Path.GetFileNameWithoutExtension(video) + ".Sub.zh-Hans.ass";
         _directory.Names().Should().Contain(extracted).And.HaveCount(3);
         File.ReadAllText(_directory[extracted]).Should().Be(Content(entry));
-        plan.Rejected.Should().HaveCount(3).And.OnlyContain(item => item.Status == TransferStatus.SeasonWithoutVideo);
+        plan.Rejected.Should().HaveCount(3).And.OnlyContain(item => item.Status == TransferStatus.Unneeded);
     }
 
     /// <summary>特别篇以前会配到没写季的第 1 集，与正片重名后两个都跳过。</summary>
@@ -406,12 +406,96 @@ public sealed class SubtitleArchiveTests : IDisposable
         Zip("[Sub] Show [CHS].zip", null, "[Sub] Show [01].ass", "[Sub] Show [SP01].ass", "OVA/01.ass");
         var viewModel = await ScanAsync();
         viewModel.TryCreatePlan(TransferMode.Copy)!.Items.Select(item => (item.File.Name, item.Status)).Should().BeEquivalentTo(
-            [("[Sub] Show [01].ass", TransferStatus.Ready), ("[Sub] Show [SP01].ass", TransferStatus.SeasonWithoutVideo), ("01.ass", TransferStatus.SeasonWithoutVideo)]);
+            [("[Sub] Show [01].ass", TransferStatus.Ready), ("[Sub] Show [SP01].ass", TransferStatus.Unneeded), ("01.ass", TransferStatus.Unneeded)]);
 
         _directory.Write("[VCB-Studio] Show [SP01].mkv");
         viewModel = await ScanAsync();
         viewModel.VisibleFiles.Single(file => file.Name == "[Sub] Show [SP01].ass").Preview.MatchedVideo!.Name.Should().Be("[VCB-Studio] Show [SP01].mkv");
     }
+
+    private async Task<List<(string Folder, string? Video, TransferStatus Status)>> PlanAsync()
+    {
+        var viewModel = await ScanAsync();
+        return [.. viewModel.TryCreatePlan(TransferMode.Copy)!.Items.Select(item => (item.File.Archive!.Folder, item.File.Preview.MatchedVideo?.Name, item.Status))];
+    }
+
+    /// <summary>来自真实发布的目录结构：外传、剧场版和正片各有片名，编号都从 1 开始，字幕组也可能不同。</summary>
+    [Theory]
+    [InlineData("01.ass")]
+    [InlineData("[Sub] 某动画 [01][CHS].ass")] // 文件名上的片名都一样，只有文件夹不同
+    public async Task SpinOffsInTheSamePackAreLeftAlone(string name)
+    {
+        const string main = "[DMG&VCB-Studio] Shoujo Kageki Revue Starlight [Ma10p_1080p]", spinOff = "[VCB-Studio] Shoujo Conte All Starlight [Ma10p_1080p]";
+        const string root = "[VCB-Studio] Shoujo Kageki Revue Starlight";
+        Zip("[Sub] Shoujo Kageki Revue Starlight [TV + MOVIE Fin].zip", null, $"{root}/{main}/{name}", $"{root}/{spinOff}/{name}", $"{root}/{spinOff}/{name.Replace("01", "13")}");
+        _directory.Write("[DMG&VCB-Studio] Shoujo Kageki Revue Starlight [01][Ma10p_1080p][x265_flac].mkv");
+
+        (await PlanAsync()).Should().BeEquivalentTo(
+        [
+            ($"{root}/{main}", "[DMG&VCB-Studio] Shoujo Kageki Revue Starlight [01][Ma10p_1080p][x265_flac].mkv", TransferStatus.Ready),
+            ($"{root}/{spinOff}", null, TransferStatus.Unneeded), ($"{root}/{spinOff}", (string?)null, TransferStatus.Unneeded)
+        ]);
+    }
+
+    [Fact]
+    public async Task PunctuationInFolderNamesTellsSeasonsApart()
+    {
+        Zip("[Sub] Okusama ga Seitokaichou! [S1+S2+OAD Fin].zip", null, "Okusama ga Seitokaichou!/01.ass", "Okusama ga Seitokaichou!+!/01.ass");
+        const string video = "[VCB-Studio] Okusama ga Seitokaichou!+! [01].mkv";
+        _directory.Write(video);
+
+        (await PlanAsync()).Should().BeEquivalentTo([("Okusama ga Seitokaichou!", null, TransferStatus.Unneeded), ("Okusama ga Seitokaichou!+!", (string?)video, TransferStatus.Ready)]);
+    }
+
+    /// <summary>不同字幕组的译名不同，放在同一个文件夹里时两个都要。</summary>
+    [Fact]
+    public async Task OtherGroupsInTheSameFolderAreKept()
+    {
+        Zip("Show.zip", null, "Show/[A] Show [01][CHS].ass", "Show/[B] 某动画 [01][CHS].ass");
+        _directory.Write("[X] Show [01].mkv");
+        (await PlanAsync()).Should().HaveCount(2).And.OnlyContain(item => item.Status == TransferStatus.Ready && item.Video == "[X] Show [01].mkv");
+    }
+
+    /// <summary>视频的文件名没有写季时，看它所在的目录。</summary>
+    [Theory]
+    [InlineData("Season 1", 1)]
+    [InlineData("Season 2 WGP", 2)]
+    [InlineData("某动画 第三季", 3)]
+    public void FolderOfTheVideosTellsTheSeason(string folder, int season)
+    {
+        var video = MediaScanner.Load(Path.Combine(TestFiles.Root, folder, "[AI-Raws] 爆走兄弟 WGP #01 (BD).mkv"));
+        var subtitles = SubtitleArchive.Read(Zip("Bakusou Kyoudai Season 1-3.zip", null, "Season 1/01.ass", "Season 2/01.ass", "Season 3/01.ass"));
+        NameBuilder.Build([.. subtitles, video], new NamingOptions(WorkMode.Subtitle, MediaTags.Empty)).Take(3)
+            .Select(preview => preview.MatchedVideo is not null).Should().Equal(season == 1, season == 2, season == 3);
+    }
+
+    /// <summary>一季分成两部分发布时，文件夹写成 S03P01、S03P02，集数接着往下编。</summary>
+    [Fact]
+    public async Task PartsOfASeasonBelongToThatSeason()
+    {
+        Zip("Show (Season 1+2+3).zip", null, "Show S01/01.ass", "Show S03P01/01.ass", "Show S03P02/13.ass");
+        _directory.Write("Show S03E01.mkv");
+        _directory.Write("Show S03E13.mkv");
+        (await PlanAsync()).Should().BeEquivalentTo([("Show S01", null, TransferStatus.Unneeded), ("Show S03P01", (string?)"Show S03E01.mkv", TransferStatus.Ready), ("Show S03P02", (string?)"Show S03E13.mkv", TransferStatus.Ready)]);
+    }
+
+    /// <summary>只扫描 SPs 目录时，正片的字幕不能配上特别篇或花絮。</summary>
+    [Fact]
+    public void VideosInTheSpecialsFolderAreSpecials()
+    {
+        var subtitles = SubtitleArchive.Read(Zip("[Sub] Machikado Mazoku.zip", null, "01.ass", "SPs/01.ass"));
+        MediaFile[] videos = [.. new[] { "Machikado Mazoku Mini [01]", "Machikado Mazoku [CM01]" }.Select(name => MediaScanner.Load(Path.Combine(TestFiles.Root, "SPs", $"[VCB-Studio] {name}[Ma10p_1080p].mkv")))];
+        NameBuilder.Build([.. subtitles, .. videos], new NamingOptions(WorkMode.Subtitle, MediaTags.Empty)).Take(2)
+            .Select(preview => preview.MatchedVideo).Should().Equal(subtitles.Select(file => file.Archive!.Folder == "SPs" ? videos[0] : null));
+    }
+
+    /// <summary>压缩包名称里的 "+ OAD/OVA" 说明还有特别篇，不是说里面全是特别篇。</summary>
+    [Theory]
+    [InlineData("Show [S1-S2 + OAD_OVA Fin].zip", 1)]
+    [InlineData("Show [TV + OAD_OVA Fin].zip", null)]
+    [InlineData("Show [OVA Fin].zip", 0)]
+    public void PacksWithSpecialsAreNotSpecials(string archive, int? season)
+        => SubtitleArchive.Read(Zip(archive, null, "01.ass")).Single().Parsed.Season.Should().Be(season);
 
     /// <summary>用户为其他季的字幕填写了参数，说明确实需要它；一个都匹配不到时则只是想解压和改名。</summary>
     [Fact]
@@ -437,7 +521,7 @@ public sealed class SubtitleArchiveTests : IDisposable
         Zip("[Sub] 辉夜大小姐 [CHS].zip", null, $"{first}/01.ass", $"{second}/01.ass");
         var viewModel = await ScanAsync();
         viewModel.TryCreatePlan(TransferMode.Copy)!.Items.Select(item => (item.File.Archive!.Folder, item.Status))
-            .Should().BeEquivalentTo([(first, TransferStatus.Ready), (second, TransferStatus.TitleTaken)]);
+            .Should().BeEquivalentTo([(first, TransferStatus.Ready), (second, TransferStatus.Unneeded)]);
 
         _directory.Write($"[VCB-Studio] {second} [01].mkv");
         viewModel = await ScanAsync();

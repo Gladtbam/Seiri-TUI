@@ -100,9 +100,9 @@ public static class NameBuilder
         return new NamePreview(SafeFileName($"{baseName}{suffix}{file.Extension}"), video,
             EpisodeAssumed: tags.Episode is null, AlternateVersion: IsAlternateVersion(file), VideoAmbiguous: match.IsAmbiguous)
         {
-            TitleUnconfirmed = match.TitleUnconfirmed,
+            TitleUnconfirmed = match.Distance > VideoMatcher.SameTitle && video is not null,
             SeasonAssumed = match.SeasonAssumed,
-            SeasonWithoutVideo = match.SeasonWithoutVideo ? tags.Season : null
+            Unneeded = match.Unneeded
         };
     }
 

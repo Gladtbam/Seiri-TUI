@@ -52,8 +52,8 @@ public static partial class SubtitleArchive
     [GeneratedRegex(@"\A\s*第?\s*(?<season>[1-9一二三四五六七八九])\s*期\s*\z", RegexOptions.CultureInvariant)]
     private static partial Regex SeasonFolder();
 
-    // SP、SPs、特典、"第二季 SP"。"TV+SP" 里面还有正片，不算在内。
-    [GeneratedRegex(@"\A(?:.*[^\s+＋&＆][\s_]+)?(?:sps?|specials?|ovas?|oads?|特典(?:映像)?|番外[篇編编]?|特[别別][篇編编]|スペシャル)\s*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // SP、SPs、特典、NC、"第二季 SP"。"TV+SP" 里面还有正片，不算在内。
+    [GeneratedRegex(@"\A(?:.*[^\s+＋&＆][\s_]+)?(?:sps?|specials?|ovas?|oads?|oavs?|nc|特典(?:映像)?|番外[篇編编]?|特[别別][篇編编]|スペシャル)\s*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SpecialFolder();
 
     public static bool IsArchive(string path)
@@ -129,6 +129,9 @@ public static partial class SubtitleArchive
 
     /// <param name="Title">完整的片名，包括续作编号（"Chihayafuru 2"）</param>
     private readonly record struct Container(MediaTags Tags, string? Title);
+
+    /// <summary>文件夹名称写明的季，特别篇为 0。</summary>
+    public static int? SeasonOfFolder(string name) => ParseContainer(name, isFolder: true).Tags.Season;
 
     /// <summary>读取文件夹或压缩包名称上的语言、季、字幕组和片名。</summary>
     private static Container ParseContainer(string name, bool isFolder)

@@ -88,8 +88,8 @@ public sealed record NamePreview(string RelativePath, MediaFile? MatchedVideo = 
     /// <summary>字幕有好几季，匹配到的视频没有写季，暂按第 1 季处理。</summary>
     public bool SeasonAssumed { get; init; }
 
-    /// <summary>字幕属于哪一季，而那一季没有视频。压缩包里这样的字幕不解压；其他情况为 null。</summary>
-    public int? SeasonWithoutVideo { get; init; }
+    /// <summary>字幕包里其他季或其他作品的字幕，这里没有对应的视频，不解压。内容是缺少哪种视频；其他情况为 null。</summary>
+    public string? Unneeded { get; init; }
 
     public string FileName => System.IO.Path.GetFileName(RelativePath);
 }

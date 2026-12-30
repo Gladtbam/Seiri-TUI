@@ -106,6 +106,10 @@ public static partial class SubtitleLanguage
     [GeneratedRegex($"{Before}(?<ja>{Japanese}){After}", Options)]
     private static partial Regex JapaneseAnywhere();
 
+    // 夹在单集标题中间的小写 en、ja 是普通单词（Festival.Cultural.en.la.Nit），后面是技术标签时才算语言（en.1080p、en.WEBRip）。
+    [GeneratedRegex(@"\G[\s._\-]+(?!(?:web|bd|blu|dvd|hd|tv|[xh]\.?26|hevc|avc|av1|aac|flac|opus|multi|dual|sub|dub|amzn|nf|cr)[a-z\-]*(?![a-z]))\p{L}", Options)]
+    private static partial Regex FollowedByWord();
+
     // 末尾的语言标识，包括点号后缀 ".zh-Hans" 和括号形式 "[CHS]"。
     // 从右往左匹配，不必扫描整个文件名。
     [GeneratedRegex($@"(?:(?:^|[\s._\-]+)(?:{Common})|[._](?:{TrailingOnly})|\s*[\[(]\s*(?:{Common}|{TrailingOnly})\s*[\])])\z", Options | RegexOptions.RightToLeft)]
@@ -119,15 +123,26 @@ public static partial class SubtitleLanguage
     [GeneratedRegex(@"[\s._\-]+(?:default|forced|sdh|cc)\z|(?<=[._][a-z]{2,3}(?:-[a-z]{2,4})?)\.hi\z", Options | RegexOptions.RightToLeft)]
     private static partial Regex TrailingFlag();
 
-    public static (string? Code, string? BilingualLabel) Detect(string nameWithoutExtension)
+    /// <param name="titleEnd">片名在这里结束。片名里的 ja、sc 等两个字母的缩写是普通单词（Kimi ja Nakya Dame Mitai、SC Freiburg）</param>
+    public static (string? Code, string? BilingualLabel) Detect(string nameWithoutExtension, int titleEnd = 0)
     {
         string text = TrimFlags(nameWithoutExtension);
         if (Trailing().Match(text) is { Success: true } trailing) return Classify(trailing);
 
         ReadOnlySpan<Regex> rules = [BilingualAnywhere(), SimplifiedAnywhere(), TraditionalAnywhere(), EnglishAnywhere(), JapaneseAnywhere()];
         foreach (var rule in rules)
-            if (rule.Match(text) is { Success: true } match) return Classify(match);
+            foreach (Match match in rule.Matches(text))
+                if (!IsWord(match)) return Classify(match);
         return (null, null);
+
+        bool IsWord(Match match)
+        {
+            if (match.Length != 2 || !char.IsAsciiLetter(match.Value[0]) || (match.Index > 0 && text[match.Index - 1] is '[' or '(')) return false;
+            // 紧接在片名后面的仍是语言：Movie.Name.en.1080p。
+            int end = match.Index + match.Length;
+            if (end < titleEnd && text.AsSpan(end, Math.Min(titleEnd, text.Length) - end).ContainsAnyExcept(" ._-")) return true;
+            return match.Value is "en" or "ja" && FollowedByWord().IsMatch(text, end);
+        }
     }
 
     /// <summary>去掉末尾所有语言与字幕属性后缀，使外挂字幕与对应视频得到相同的主名。</summary>

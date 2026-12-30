@@ -24,8 +24,8 @@ public enum TransferStatus
     /// <summary>片名与视频不同的字幕与片名相同的重名，只有前者不处理</summary>
     TitleTaken,
 
-    /// <summary>字幕包里有好几季，这个字幕所属的那一季没有视频，不解压</summary>
-    SeasonWithoutVideo,
+    /// <summary>字幕包里其他季或其他作品的字幕，这里没有对应的视频，不解压</summary>
+    Unneeded,
 
     /// <summary>几个文件互相占用对方的目标名</summary>
     Cycle
@@ -41,7 +41,7 @@ public sealed record TransferItem(MediaFile File, string Destination, TransferSt
         TransferStatus.AssumedEpisodeTaken => "没有识别到集数，暂定的第 1 集已有对应文件，请填写集数或取消勾选",
         TransferStatus.AlternateVersionTaken => "这是同一集的另一个版本，名称已由正片使用，请修改集数或取消勾选",
         TransferStatus.TitleTaken => "片名与视频不同，可能是另一季或另一部动画的字幕，名称已由片名相同的字幕使用",
-        TransferStatus.SeasonWithoutVideo => "字幕包里其他季或特别篇的字幕，这里没有对应的视频，不解压",
+        TransferStatus.Unneeded => "字幕包里其他季、特别篇或其他作品的字幕，这里没有对应的视频，不解压",
         TransferStatus.Cycle => "与其他文件互换名称，请先把其中一个改成别的集数",
         _ => null
     };
@@ -169,7 +169,7 @@ public sealed class TransferPlan
         {
             var (_, source, destination) = _entries[index];
             if (string.Equals(source, destination, StringComparison.Ordinal)) return TransferStatus.AlreadyInPlace;
-            if (_entries[index].File.Preview.SeasonWithoutVideo is not null) return TransferStatus.SeasonWithoutVideo;
+            if (_entries[index].File.Preview.Unneeded is not null) return TransferStatus.Unneeded;
             if (_duplicates.TryGetValue(index, out var duplicate)) return duplicate;
             // 仅大小写不同：目标"已存在"其实就是源文件自己。移动可以正常改名，复制和硬链接没有意义。
             if (PathRules.Comparer.Equals(source, destination))

@@ -13,6 +13,34 @@ namespace SeiriTUI.Tests;
 public class FileNameSampleTests
 {
     private const string Samples = """
+        // 第四批样本：片名和单集标题里的 ja、en、sc 不是语言
+        [Nekomoe kissaten&VCB-Studio] Kawaii dake ja Nai Shikimori-san [01][Ma10p_1080p][x265_flac].mkv | L=;E=1
+        [X] Kimi ja Nakya Dame Mitai - 01.ass | L=;E=1;T=Kimi ja Nakya Dame Mitai
+        [X] Kimi ja Nakya Dame Mitai [01].jp.ass | L=jpn
+        Ganbare.Nakamura-kun!!.E09.Festival.Cultural.en.la.Nit.Estrelada!.WEBRip.x264-H3AsO3.mkv | L=;E=9;G=H3AsO3
+        [X] SC Freiburg 01 [1080p].mkv | L=
+        Show.S01E02.en.1080p.srt | L=eng
+        Movie.Name.en.WEBRip.srt | L=eng
+        Show S01E02 EN 1080p.mkv | L=eng
+        [X] Show [01][JP][1080p].mkv | L=jpn
+        [X] Show - 01 (EN) 720p.mkv | L=eng
+        // "01 - 12" 是范围
+        [Bird] Gensou Suikoden 01 - 12 [1080p].mkv | E=1;N=12;T=Gensou Suikoden
+        Mob Psycho 100 - 05 [1080p].mkv | E=5;N=;T=Mob Psycho 100
+        [X] Cyborg 009 - 05 [720p].mkv | E=5;N=;T=Cyborg 009
+        [Anime Time] The Daily Life Of The Immortal King Season 02 - 01.mkv | S=2;E=1;N=;T=The Daily Life Of The Immortal King
+        [VCB-Studio] THE IDOLM@STER [26(SP)][Ma10p_1080p][x265_flac_aac].mkv | S=0;E=26;T=THE IDOLM@STER
+        [VCB-Studio] THE IDOLM@STER SHINY FESTA [01 Music in the world][Ma10p_1080p][x265_flac].mkv | S=;E=1;T=THE IDOLM@STER SHINY FESTA
+        [Shiniori-Raws] Classroom of the Elite S2 - 02-05 Web Yokoku (BD 1280x720 x265 10bit AAC).mp4 | S=2;E=
+        [Shiniori-Raws] Classroom of the Elite S2 - CM Collection 01 (BD 1280x720 x265 10bit AAC).mp4 | S=2;E=
+        [VCB-Studio] Sword Art Online -Ordinal Scale- [Ma10p_2160p_DoVi_P8.1][x265_flac].mkv | S=;E=;T=Sword Art Online -Ordinal Scale-;R=2160p;B=10bit
+        [HYSUB]ONE PUNCH MAN[Mini SP][01][BDrip][1280X720].mp4 | S=0;E=1;T=ONE PUNCH MAN
+        [HYSUB]ONE PUNCH MAN[TV SP][02][BDrip][1280X720].mp4 | S=0;E=2;T=ONE PUNCH MAN
+        [EMBER] Shingeki no Kyojin S03P01 - 05 [1080p].mkv | S=3;E=5;T=Shingeki no Kyojin
+        [VCB-Studio] Sora no Otoshimono [13_OAV][Hi10p_1080p][x264_flac].mkv | S=0;E=13;T=Sora no Otoshimono
+        OP 01 JoJo Sono Chi no Kioku ~end of THE WORLD~.mkv | E=
+        ED 02v2 Uragirimono no Requiem.mkv | E=
+        ED 01.mkv | E=
         // Scene / P2P 剧集
         Show.Name.S01E05.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb.mkv | S=1;E=5;T=Show Name;Q=WEBDL;A=E-AC-3;C=5.1;V=x264;G=NTb
         Show.Name.S01E05.1080p.AMZN.WEB-DL.DD5.1.H.264-NTb.mkv | A=AC-3;C=5.1;G=NTb

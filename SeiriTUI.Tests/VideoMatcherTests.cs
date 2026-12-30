@@ -140,6 +140,16 @@ public class VideoMatcherTests
         MatchSeasons([later], "[A] 影之实力者 S2 [01].ass", "[B] 影之实力者 [01].ass").Should().Equal(later, later);
     }
 
+    /// <summary>续作的片名常常只多一个标点。以前当成同一个片名，会配到另一季上。</summary>
+    [Fact]
+    public void PunctuationTellsSequelsApart()
+    {
+        const string first = "[X] K-ON! [01].mkv", second = "[X] K-ON!! [01].mkv", later = "[X] K-ON!! [20].mkv";
+        MatchSeasons([first, second, later], "[S] K-ON! [01].ass", "[S] K-ON!! [01].ass", "[S] K-ON! [20].ass", "[S] けいおん [01].ass").Should().Equal(first, second, null, null);
+        // 只有一种写法的视频时，标点不同仍然可以匹配。
+        MatchSeasons([first], "[S] K-ON [01].ass", "[S] K ON！ [01].ass").Should().Equal(first, first);
+    }
+
     [Fact]
     public void SequelNumbersCountAsSeasons()
     {
