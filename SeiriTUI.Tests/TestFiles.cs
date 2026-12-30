@@ -35,7 +35,11 @@ internal static class TestFiles
 /// <summary>测试结束后自动删除的临时目录。</summary>
 internal sealed class TemporaryDirectory : IDisposable
 {
-    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("seiri-tests-");
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("seiri-tests-");
+    private readonly DirectoryInfo _directory;
+
+    // 视频所在文件夹的名称会参与匹配，而随机名称偶尔恰好像季或特别篇（"seiri-tests-vuigxoia.sp4"），所以里面再建一层固定名称的。
+    public TemporaryDirectory() => _directory = _root.CreateSubdirectory("files");
 
     // macOS 的临时目录经过符号链接，统一成真实路径便于比较。
     public string FullName => _directory.FullName;
@@ -54,5 +58,5 @@ internal sealed class TemporaryDirectory : IDisposable
     public string[] Names() => [.. Directory.GetFiles(FullName, "*", SearchOption.AllDirectories)
         .Select(path => Path.GetRelativePath(FullName, path).Replace(Path.DirectorySeparatorChar, '/')).Order(StringComparer.Ordinal)];
 
-    public void Dispose() => _directory.Delete(recursive: true);
+    public void Dispose() => _root.Delete(recursive: true);
 }
