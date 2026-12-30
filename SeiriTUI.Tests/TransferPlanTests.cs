@@ -57,6 +57,17 @@ public class TransferPlanTests
     [InlineData(TransferMode.Move)]
     [InlineData(TransferMode.Copy)]
     [InlineData(TransferMode.HardLink)]
+    public void DifferentTitleGivesWayToTheSameTitle(TransferMode mode)
+    {
+        var other = File("b.ass", "S01E01.ass");
+        other.Preview = other.Preview with { TitleUnconfirmed = true };
+        Describe(Plan(mode, [other, File("a.ass", "S01E01.ass")])).Should().Equal(("b.ass", TransferStatus.TitleTaken), ("a.ass", TransferStatus.Ready));
+    }
+
+    [Theory]
+    [InlineData(TransferMode.Move)]
+    [InlineData(TransferMode.Copy)]
+    [InlineData(TransferMode.HardLink)]
     public void AlternateVersionGivesWayToTheRegularEpisode(TransferMode mode)
         => Describe(Plan(mode, [File("23(NC Ver.).mkv", "S01E23.mkv", alternate: true), File("23.mkv", "S01E23.mkv")]))
             .Should().Equal(("23(NC Ver.).mkv", TransferStatus.AlternateVersionTaken), ("23.mkv", TransferStatus.Ready));

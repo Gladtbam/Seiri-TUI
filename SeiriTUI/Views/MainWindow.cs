@@ -104,7 +104,8 @@ public sealed class MainWindow : Window
             _filesSection.Title = $"文件（{files.Count(file => file.IsChecked)}/{files.Count} 已勾选{(conflicts > 0 ? $"，{conflicts} 个冲突" : "")}）";
             bool subtitles = _viewModel.Mode == WorkMode.Subtitle;
             source.Text = subtitles ? "字幕文件" : "源文件";
-            preview.Text = subtitles ? $"匹配预览（已匹配 {files.Count(file => file.Preview.MatchedVideo is not null)}/{files.Count}）" : "命名预览";
+            string season = files.Any(file => file.Preview.SeasonAssumed) ? "，视频按第 1 季" : "";
+            preview.Text = subtitles ? $"匹配预览（已匹配 {files.Count(file => file.Preview.MatchedVideo is not null)}/{files.Count}{season}）" : "命名预览";
         }
     }
 

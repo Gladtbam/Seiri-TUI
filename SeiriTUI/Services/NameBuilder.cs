@@ -19,10 +19,7 @@ public static class NameBuilder
     {
         var sequence = options is { Mode: WorkMode.Series, StartEpisode: { } first } ? NumberEpisodes(files, first) : null;
         var detected = Detect(files);
-        var matcher = options.Mode == WorkMode.Subtitle
-            ? new VideoMatcher(files.Select((file, i) => (File: file, Tags: MediaTags.Merge(file.Overrides, options.Global, detected[i])))
-                .Where(video => video.File.Kind == MediaKind.Video), options.Global.ShowName)
-            : null;
+        var matches = options.Mode == WorkMode.Subtitle ? VideoMatcher.MatchAll(files, detected, options.Global) : null;
         var previews = new NamePreview[files.Count];
         for (int i = 0; i < files.Count; i++)
         {
@@ -30,7 +27,7 @@ public static class NameBuilder
             previews[i] = options.Mode switch
             {
                 WorkMode.Movie => BuildMovie(file, detected[i], options),
-                WorkMode.Subtitle when file.Kind == MediaKind.Subtitle => BuildSubtitle(file, matcher!, options),
+                WorkMode.Subtitle when file.Kind == MediaKind.Subtitle => BuildSubtitle(file, matches![file], options),
                 WorkMode.Subtitle => new NamePreview(file.Name),
                 _ => BuildEpisode(file, detected[i], options, sequence?[i])
             };
@@ -86,10 +83,9 @@ public static class NameBuilder
     /// 视频名.[字幕组].[语言].ass；双语字幕为 视频名.[语言].双语标签(字幕组).ass。
     /// 视频保持原名，字幕留在视频所在的目录层级，因此这里不使用季文件夹。
     /// </summary>
-    private static NamePreview BuildSubtitle(MediaFile file, VideoMatcher matcher, NamingOptions options)
+    private static NamePreview BuildSubtitle(MediaFile file, VideoMatch match, NamingOptions options)
     {
-        var tags = MediaTags.Merge(file.Overrides, options.Global, file.Parsed);
-        var (video, ambiguous) = matcher.Match(file, tags);
+        var (tags, video) = (match.Tags, match.Video);
         string baseName = video is not null
             ? Path.GetFileNameWithoutExtension(video.Name)
             : EpisodeName(tags, tags.Season ?? 1);
@@ -102,7 +98,12 @@ public static class NameBuilder
         string suffix = string.Concat(parts.Where(part => part is not null).Select(part => $".{part}"));
 
         return new NamePreview(SafeFileName($"{baseName}{suffix}{file.Extension}"), video,
-            EpisodeAssumed: tags.Episode is null, AlternateVersion: IsAlternateVersion(file), VideoAmbiguous: ambiguous);
+            EpisodeAssumed: tags.Episode is null, AlternateVersion: IsAlternateVersion(file), VideoAmbiguous: match.IsAmbiguous)
+        {
+            TitleUnconfirmed = match.TitleUnconfirmed,
+            SeasonAssumed = match.SeasonAssumed,
+            SeasonWithoutVideo = match.SeasonWithoutVideo ? tags.Season : null
+        };
     }
 
     /// <summary>

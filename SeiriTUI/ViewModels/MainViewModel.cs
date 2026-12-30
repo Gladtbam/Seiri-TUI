@@ -348,7 +348,7 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var item in PlanFor(TransferMode.Move, _ => false).Rejected)
         {
             if (item.Status is TransferStatus.AlreadyInPlace) item.File.IsInPlace = true;
-            else item.File.Conflict = item.Reason;
+            else if (item.Status is not TransferStatus.SeasonWithoutVideo) item.File.Conflict = item.Reason;
         }
 
         if (SelectedFile is null || !VisibleFiles.Contains(SelectedFile)) SelectedFile = VisibleFiles.FirstOrDefault();

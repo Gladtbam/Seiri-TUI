@@ -110,6 +110,60 @@ public class VideoMatcherTests
     public void ShortTitleIsNotAPrefixOfAnotherWord()
         => Match("別の作品 [02][CHS].ass", "[X] C [01][1080p].mkv", "[X] Clannad [02][1080p].mkv").MatchedVideo.Should().BeNull();
 
+    // ---------- 字幕有好几季 ----------
+
+    private static string?[] MatchSeasons(string[] videos, params string[] subtitles)
+        => [.. NameBuilder.Build([.. subtitles.Concat(videos).Select(TestFiles.Parsed)], new NamingOptions(WorkMode.Subtitle, MediaTags.Empty))
+            .Take(subtitles.Length).Select(preview => preview.MatchedVideo?.Name)];
+
+    /// <summary>第 1 季的视频通常不写季。以前每一季的字幕都会配到它，互相重名，全部被跳过。</summary>
+    [Theory]
+    [InlineData("影之实力者 S1 [01].ass", "影之实力者 S2 [01].ass")]
+    [InlineData("影之实力者 [01].ass", "影之实力者 第二季 [01].ass")]
+    [InlineData("影之实力者 S01E01.ass", "影之实力者 S02E01.ass")]
+    public void OnlyTheFirstSeasonMatchesVideosWithoutASeason(string first, string second)
+    {
+        const string video = "[VCB-Studio] Kage no Jitsuryokusha [01].mkv", later = "[VCB-Studio] Kage no Jitsuryokusha S2 [01].mkv";
+        MatchSeasons([video], first, second).Should().Equal(video, null);
+        MatchSeasons([later], first, second).Should().Equal(null, later);
+        MatchSeasons([video, later], first, second).Should().Equal(video, later);
+    }
+
+    /// <summary>只有一季的字幕时，一方没有写季仍然可以匹配。</summary>
+    [Fact]
+    public void OneSeasonStillMatchesWithoutBeingNamed()
+    {
+        const string video = "[VCB-Studio] Kage no Jitsuryokusha [01].mkv";
+        MatchSeasons([video], "影之实力者 S2 [01].ass", "影之实力者 S2 [SP01].ass").Should().Equal(video, null);
+        // 两个字幕组的写法不同，不能认为没写季的是第 1 季。
+        const string later = "[VCB-Studio] Kage no Jitsuryokusha S2 [01].mkv";
+        MatchSeasons([later], "[A] 影之实力者 S2 [01].ass", "[B] 影之实力者 [01].ass").Should().Equal(later, later);
+    }
+
+    [Fact]
+    public void SequelNumbersCountAsSeasons()
+    {
+        const string first = "[X] Chihayafuru [01].mkv", second = "[X] Chihayafuru 2 [01].mkv";
+        MatchSeasons([first, second], "花牌情缘 S1 [01].ass", "Chihayafuru S2 [01].ass", "Chihayafuru II [01].ass").Should().Equal(null, second, second);
+        MatchSeasons([second], "花牌情缘 S1 [01].ass", "花牌情缘 S2 [01].ass").Should().Equal(null, second);
+    }
+
+    [Theory]
+    [InlineData("Chihayafuru 2", 2)]
+    [InlineData("Show III", 3)]
+    [InlineData("影之实力者2", 2)]
+    [InlineData("Love Live! 2", 2)]
+    [InlineData("Chihayafuru", null)]
+    [InlineData("Golgo 13", null)]
+    [InlineData("Show 05", null)]
+    [InlineData("Vol.2", null)]
+    [InlineData("Disc 2", null)]
+    [InlineData("Show Part 2", null)]
+    [InlineData("剧场版2", null)]
+    [InlineData("K2", null)]
+    [InlineData("2", null)]
+    public void SequelNumberIsReadFromTheEndOfTheTitle(string title, int? expected) => FileNameParser.SequelNumber(title).Should().Be(expected);
+
     [Theory]
     [InlineData("[S] SPY×FAMILY [01][CHS].ass")]
     [InlineData("[S] 间谍过家家 [01][CHS].ass")]

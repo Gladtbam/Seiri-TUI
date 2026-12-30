@@ -44,6 +44,18 @@ public static partial class SubtitleArchive
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ProgramName();
 
+    // 第1-2季、第一至三季、1-3季、全二季：里面有好几季。S1-S3 这样的写法由 FileNameParser 识别。
+    [GeneratedRegex(@"第?\s*(?<first>[1-9一二三四五六七八九])\s*季?\s*[-~～—至到+＋&、和]\s*第?\s*[1-9一二三四五六七八九]\s*季|全\s*[1-9一二两三四五六七八九]\s*季", RegexOptions.CultureInvariant)]
+    private static partial Regex SeasonRange();
+
+    // 单独写成文件夹名的 "第2期"、"二期"。在文件名里，第 2 期也可能是综艺节目的一集。
+    [GeneratedRegex(@"\A\s*第?\s*(?<season>[1-9一二三四五六七八九])\s*期\s*\z", RegexOptions.CultureInvariant)]
+    private static partial Regex SeasonFolder();
+
+    // SP、SPs、特典、"第二季 SP"。"TV+SP" 里面还有正片，不算在内。
+    [GeneratedRegex(@"\A(?:.*[^\s+＋&＆][\s_]+)?(?:sps?|specials?|ovas?|oads?|特典(?:映像)?|番外[篇編编]?|特[别別][篇編编]|スペシャル)\s*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SpecialFolder();
+
     public static bool IsArchive(string path)
         => Path.GetExtension(path).ToLowerInvariant() is ".zip" or ".7z" or ".rar"
             && !Path.GetFileName(path).StartsWith("._", StringComparison.Ordinal)
@@ -97,28 +109,46 @@ public static partial class SubtitleArchive
         var parsed = FileNameParser.Parse(parts[^1], MediaKind.Subtitle);
         var tags = parsed.Tags;
         // 字幕包常把语言、季和字幕组写在文件夹或压缩包的名称上，里面只有 "01.ass"。离文件越近的越可靠。
-        foreach (string folder in parts[..^1].Reverse()) tags = FillFrom(folder, tags);
-        string archiveName = RemoveHiddenCharacters(Path.GetFileNameWithoutExtension(entry.ArchivePath));
-        tags = FillFrom(archiveName, tags);
-        tags = tags with { ShowName = tags.ShowName ?? ParseContainer(archiveName).ShowName };
-        return new MediaFile(Path.Combine(entry.ArchivePath, parts[^1]), MediaKind.Subtitle, tags, parsed.MovieTitle) { Archive = entry, IsAlternateVersion = parsed.IsAlternateVersion };
+        List<Container> containers = [.. parts[..^1].Reverse().Select(folder => ParseContainer(folder, isFolder: true)),
+            ParseContainer(RemoveHiddenCharacters(Path.GetFileNameWithoutExtension(entry.ArchivePath)), isFolder: false)];
+        foreach (var (outer, _) in containers)
+        {
+            tags = tags with { Season = tags.Season ?? outer.Season, ReleaseGroup = tags.ReleaseGroup ?? outer.ReleaseGroup };
+            // 双语标签必须与语言代码来自同一处。
+            if (tags.Language is null) tags = tags with { Language = outer.Language, BilingualLabel = outer.BilingualLabel };
+        }
+        // 文件夹的名称常常不是片名（"字幕"、"TV"），不用来命名，只用来与视频的片名比较。
+        tags = tags with { ShowName = tags.ShowName ?? containers[^1].Tags.ShowName };
+        return new MediaFile(Path.Combine(entry.ArchivePath, parts[^1]), MediaKind.Subtitle, tags, parsed.MovieTitle)
+        {
+            Archive = entry,
+            IsAlternateVersion = parsed.IsAlternateVersion,
+            Titles = [.. new[] { parsed.Tags.ShowName }.Concat(containers.Select(container => container.Title)).OfType<string>().Distinct()]
+        };
     }
 
-    private static MediaTags FillFrom(string container, MediaTags tags)
-    {
-        var outer = ParseContainer(container);
-        tags = tags with { Season = tags.Season ?? outer.Season, ReleaseGroup = tags.ReleaseGroup ?? outer.ReleaseGroup };
-        // 双语标签必须与语言代码来自同一处。
-        return tags.Language is not null ? tags : tags with { Language = outer.Language, BilingualLabel = outer.BilingualLabel };
-    }
+    /// <param name="Title">完整的片名，包括续作编号（"Chihayafuru 2"）</param>
+    private readonly record struct Container(MediaTags Tags, string? Title);
 
-    private static MediaTags ParseContainer(string name) => name.Trim() switch
+    /// <summary>读取文件夹或压缩包名称上的语言、季、字幕组和片名。</summary>
+    private static Container ParseContainer(string name, bool isFolder)
     {
+        name = name.Trim();
         // 单独一个字在文件名里容易误判，作为文件夹名称时含义很明确。
-        "简" or "簡" => MediaTags.Empty with { Language = "zh-Hans" },
-        "繁" => MediaTags.Empty with { Language = "zh-Hant" },
-        var text => FileNameParser.Parse(text + ".ass", MediaKind.Subtitle).Tags
-    };
+        if (name is "简" or "簡") return new Container(MediaTags.Empty with { Language = "zh-Hans" }, null);
+        if (name is "繁") return new Container(MediaTags.Empty with { Language = "zh-Hant" }, null);
+
+        // 写明有好几季时，没有写季的字幕是其中的第一季。
+        name = SeasonRange().Replace(name, match => $" 第{(match.Groups["first"] is { Success: true } first ? first.Value : "1")}季 ");
+        name = SeasonFolder().Replace(name, "第${season}季");
+        var parsed = FileNameParser.Parse(name + ".ass", MediaKind.Subtitle);
+        var tags = parsed.Tags;
+        // 文件夹不会只有一集，末尾的数字是续作编号，不是集数。
+        string? title = tags.Season is null && tags.EpisodeEnd is null ? parsed.MovieTitle ?? tags.ShowName : tags.ShowName;
+        if (isFolder && SpecialFolder().IsMatch(name)) tags = tags with { Season = 0 };
+        else if (tags.Season is null && title is not null) tags = tags with { Season = FileNameParser.SequelNumber(title) };
+        return new Container(tags, title);
+    }
 
     /// <summary>
     /// 依次读出指定的文件。7z 和 solid 格式的 rar 把所有文件压缩在一起，逐个打开时每次都要从头解压，

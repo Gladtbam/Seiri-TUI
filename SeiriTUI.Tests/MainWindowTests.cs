@@ -165,7 +165,8 @@ public sealed class MainWindowTests : IDisposable
         _viewModel.Mode = WorkMode.Subtitle;
 
         Find<Label>().Should().Contain(label => label.Text == "匹配预览（已匹配 3/4）");
-        Descendants(_window).Should().Contain(view => view.Title == "文件（3/4 已勾选，2 个冲突）");
+        // Show 01.ass 与视频同名，只有片名不同的 Other 01.ass 让出名称。
+        Descendants(_window).Should().Contain(view => view.Title == "文件（3/4 已勾选，1 个冲突）");
     }
 
     // ---------- 参数 ----------
@@ -230,6 +231,21 @@ public sealed class MainWindowTests : IDisposable
 
         Table.NewKeyDownEvent(Key.CursorUp);
         name.Text.Should().Be("First");
+    }
+
+    /// <summary>视频没写季、字幕有好几季时说明是按第 1 季匹配的，在"全局"填写季以后改用那一季的字幕。</summary>
+    [Fact]
+    public void FillingInTheGlobalSeasonChoosesTheSeasonOfThePack()
+    {
+        Load("[B] Kimetsu no Yaiba Yuukaku-hen [01].mkv", "鬼灭之刃 S1 [01].ass", "鬼灭之刃 S3 [01].ass");
+        _viewModel.Mode = WorkMode.Subtitle;
+        Find<Label>().Should().Contain(label => label.Text == "匹配预览（已匹配 1/2，视频按第 1 季）");
+        Descendants(Tags).OfType<Label>().Should().Contain(label => label.Text.Contains("视频没写季，暂按第 1 季匹配"));
+
+        ((TextField)Editors("季")[0]).Text = "3";
+
+        _viewModel.VisibleFiles.Select(file => file.Preview.MatchedVideo is not null).Should().Equal(false, true);
+        Find<Label>().Should().Contain(label => label.Text == "匹配预览（已匹配 1/2）");
     }
 
     /// <summary>目录里有几部动画、片名又对不上时，按提示在"此文件"填写名称就能匹配。</summary>

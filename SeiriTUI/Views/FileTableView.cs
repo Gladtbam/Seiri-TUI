@@ -218,12 +218,15 @@ public sealed class FileTableView : View
             { State: FileState.Done } => ("[完成] ", Color.BrightGreen),
             { State: FileState.Skipped } => ("[跳过] ", Color.BrightYellow),
             { Conflict: not null } => ("[冲突] ", Color.BrightRed),
+            { Preview.SeasonWithoutVideo: not null } => ("[不解压] ", Color.DarkGray),
             { IsInPlace: true } => ("[无需改名] ", Color.DarkGray),
             { Preview.EpisodeAssumed: true } => ("[集数?] ", Color.BrightYellow),
             _ => ("", null)
         };
         if (_viewModel.Mode != WorkMode.Subtitle) return [($"{state.Prefix}{file.Preview.RelativePath}", state.Color)];
 
+        if (file.Preview.SeasonWithoutVideo is { } season)
+            return [($"视频 没有{(season == 0 ? "特别篇" : $"第 {season} 季")}的视频", Color.DarkGray), ($"字幕 {state.Prefix}{file.Preview.FileName}", state.Color)];
         return file.Preview.MatchedVideo is { } video
             ? [($"视频 {video.Name}", Color.Gray), ($"字幕 {state.Prefix}{file.Preview.FileName}", state.Color)]
             : [(file.Preview.VideoAmbiguous ? "视频 未匹配，同一集有几部动画，请填写名称" : "视频 未匹配，请检查季和集", Color.BrightYellow), ($"字幕 {state.Prefix}{file.Preview.FileName}", state.Color ?? Color.BrightYellow)];

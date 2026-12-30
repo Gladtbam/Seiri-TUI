@@ -238,6 +238,8 @@ public sealed class TagPanel : View
         { Conflict: { } conflict } => ($"冲突：{conflict}", StatusLevel.Error),
         { IsInPlace: true } => ("已在目标位置，无需处理", StatusLevel.Info),
         { Preview.EpisodeAssumed: true } => ("没有识别到集数，暂按第 1 集命名，请确认", StatusLevel.Warning),
+        { Preview.SeasonWithoutVideo: not null } => ("这里没有这一季（或特别篇）的视频，不解压。需要时在“此文件”填写参数", StatusLevel.Info),
+        { Preview: { SeasonAssumed: true, MatchedVideo: { } unknown } } => ($"视频没写季，暂按第 1 季匹配；不对时在“全局”填写季。{unknown.Name}", StatusLevel.Info),
         _ when _viewModel.Mode == WorkMode.Subtitle => file.Preview.MatchedVideo is { } video
             ? ($"匹配视频 {video.Name}", StatusLevel.Info)
             : file.Preview.VideoAmbiguous

@@ -337,6 +337,16 @@ public static partial class FileNameParser
 
     private enum MarkerKind { Regular, Special }
 
+    // "Chihayafuru 2"、"Show III"、"影之实力者2"。Vol 2、Disc 2、剧场版2 等不是续作。
+    [GeneratedRegex(@"(?<!(?:^|[^a-z])(?i:vol|volume|dis[ck]|cd|dvd|bd|box|part|cour|ep|episode|ver|no|movie|film|ova|oad|sp|pv|cm|menu|剧场版|劇場版|电影|映画|[卷巻部集话話第]))(?:(?<=[\p{L}\p{N}!?！？~～])[\s._]+|(?<=[\p{IsCJKUnifiedIdeographs}\p{IsHiragana}\p{IsKatakana}！？]))(?<n>[2-9]|I{2,3}|IV|VI{1,3}|IX)\s*\z")]
+    private static partial Regex SequelRegex();
+
+    /// <summary>片名末尾的续作编号（2 到 9），没有时返回 null。单独看文件名时它可能是集数，只有已经知道是片名时才能使用。</summary>
+    public static int? SequelNumber(string title) => SequelRegex().Match(title) is not { Success: true } match ? null : match.Groups["n"].Value switch
+    {
+        "II" => 2, "III" => 3, "IV" => 4, "VI" => 6, "VII" => 7, "VIII" => 8, "IX" => 9, var digit => digit[0] - '0'
+    };
+
     private sealed record Marker(int Index, int Episode, int? EpisodeEnd, int? Season = null, MarkerKind Kind = MarkerKind.Regular);
 
     /// <summary>按可靠程度依次尝试各种集数写法，越明确的写法越优先。</summary>

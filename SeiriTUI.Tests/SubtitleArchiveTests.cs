@@ -100,10 +100,34 @@ public sealed class SubtitleArchiveTests : IDisposable
     [InlineData("S2/BIG5/01.ass", "zh-Hant", null, 2)]
     [InlineData("第二季/简体/S03E01.cht.ass", "zh-Hant", null, 3)] // 文件自己写明的优先
     [InlineData("字幕/01.ass", null, null, null)]
+    [InlineData("第2期/01.ass", null, null, 2)]
+    [InlineData("二期/01.ass", null, null, 2)]
+    [InlineData("第1-2季/01.ass", null, null, 1)]
+    [InlineData("第1-2季/第二季/01.ass", null, null, 2)]
+    [InlineData("第二季/SP/01.ass", null, null, 0)]
+    [InlineData("第二季 SP/01.ass", null, null, 0)]
+    [InlineData("S1/SPs/01.ass", null, null, 0)]
+    [InlineData("特典/01.ass", null, null, 0)]
+    [InlineData("TV+SP/01.ass", null, null, null)] // 里面还有正片
+    [InlineData("Show 2/01.ass", null, null, 2)]
+    [InlineData("[Sub] Show III [01-12][CHS]/01.ass", "zh-Hans", null, 3)]
+    [InlineData("Disc 2/01.ass", null, null, null)]
+    [InlineData("Vol.2/01.ass", null, null, null)]
     public void FoldersSupplyWhatTheFileNameOmits(string entry, string? language, string? label, int? season)
     {
         var tags = SubtitleArchive.Read(Zip("subs.zip", null, entry)).Single().Parsed;
         (tags.Language, tags.BilingualLabel, tags.Season).Should().Be((language, label, season));
+    }
+
+    [Theory]
+    [InlineData("影之实力者 第1-2季.zip")]
+    [InlineData("影之实力者 第一至三季.zip")]
+    [InlineData("影之实力者 全二季.zip")]
+    [InlineData("影之实力者 S1+S2.zip")]
+    public void SeasonRangeIsNotPartOfTheTitle(string archive)
+    {
+        var tags = SubtitleArchive.Read(Zip(archive, null, "01.ass")).Single().Parsed;
+        (tags.ShowName, tags.Season).Should().Be(("影之实力者", 1));
     }
 
     [Fact]
@@ -351,6 +375,73 @@ public sealed class SubtitleArchiveTests : IDisposable
         // 再执行一次，已经解压的不会重复处理。
         await viewModel.ExecuteAsync(viewModel.TryCreatePlan(mode)!);
         viewModel.Status.Text.Should().Contain("成功 0").And.Contain("跳过 2");
+    }
+
+    /// <summary>字幕包里有好几季、这里只有其中一季的视频：只解压这一季的，不留下用不上的文件。</summary>
+    [Theory]
+    [InlineData("[VCB-Studio] Show [01].mkv", "第一季/01.ass")] // 第 1 季的视频通常不写季
+    [InlineData("[VCB-Studio] Show S2 [01].mkv", "第二季/01.ass")]
+    [InlineData("[VCB-Studio] Show III [01].mkv", "Show 3/01.ass")]
+    public async Task OnlyTheSeasonOfTheVideosIsExtracted(string video, string entry)
+    {
+        _directory.Write(video);
+        Zip("[Sub] 某动画 [CHS].zip", null, "第一季/01.ass", "第二季/01.ass", "第二季/SP/01.ass", "Show 3/01.ass");
+        var viewModel = await ScanAsync();
+        viewModel.VisibleFiles.Should().OnlyContain(file => file.Conflict == null, "其他季的字幕不是冲突");
+
+        var plan = viewModel.TryCreatePlan(TransferMode.Copy)!;
+        await viewModel.ExecuteAsync(plan);
+
+        string extracted = Path.GetFileNameWithoutExtension(video) + ".Sub.zh-Hans.ass";
+        _directory.Names().Should().Contain(extracted).And.HaveCount(3);
+        File.ReadAllText(_directory[extracted]).Should().Be(Content(entry));
+        plan.Rejected.Should().HaveCount(3).And.OnlyContain(item => item.Status == TransferStatus.SeasonWithoutVideo);
+    }
+
+    /// <summary>特别篇以前会配到没写季的第 1 集，与正片重名后两个都跳过。</summary>
+    [Fact]
+    public async Task SpecialsDoNotTakeTheFirstEpisode()
+    {
+        _directory.Write("[VCB-Studio] Show [01].mkv");
+        Zip("[Sub] Show [CHS].zip", null, "[Sub] Show [01].ass", "[Sub] Show [SP01].ass", "OVA/01.ass");
+        var viewModel = await ScanAsync();
+        viewModel.TryCreatePlan(TransferMode.Copy)!.Items.Select(item => (item.File.Name, item.Status)).Should().BeEquivalentTo(
+            [("[Sub] Show [01].ass", TransferStatus.Ready), ("[Sub] Show [SP01].ass", TransferStatus.SeasonWithoutVideo), ("01.ass", TransferStatus.SeasonWithoutVideo)]);
+
+        _directory.Write("[VCB-Studio] Show [SP01].mkv");
+        viewModel = await ScanAsync();
+        viewModel.VisibleFiles.Single(file => file.Name == "[Sub] Show [SP01].ass").Preview.MatchedVideo!.Name.Should().Be("[VCB-Studio] Show [SP01].mkv");
+    }
+
+    /// <summary>用户为其他季的字幕填写了参数，说明确实需要它；一个都匹配不到时则只是想解压和改名。</summary>
+    [Fact]
+    public async Task SubtitlesOfOtherSeasonsAreExtractedOnRequest()
+    {
+        string archive = Zip("[Sub] 某动画 [CHS].zip", null, "第一季/01.ass", "第二季/01.ass");
+        var viewModel = await ScanAsync();
+        viewModel.TryCreatePlan(TransferMode.Copy)!.Ready.Should().HaveCount(2, "这里没有视频");
+
+        _directory.Write("[VCB-Studio] Show [01].mkv");
+        viewModel = await ScanAsync();
+        viewModel.TryCreatePlan(TransferMode.Copy)!.Ready.Should().ContainSingle();
+        viewModel.SetOverrides(viewModel.VisibleFiles[1], new MediaTags { ShowName = "Show" });
+        viewModel.TryCreatePlan(TransferMode.Copy)!.Ready.Should().HaveCount(2);
+    }
+
+    /// <summary>各季片名不同、没有写季时，用文件夹上的片名区分。</summary>
+    [Fact]
+    public async Task FolderTitlesTellSeasonsApart()
+    {
+        const string first = "Kaguya-sama wa Kokurasetai", second = "Kaguya-sama wa Kokurasetai Tensai-tachi no Renai Zunousen";
+        _directory.Write($"[VCB-Studio] {first} [01].mkv");
+        Zip("[Sub] 辉夜大小姐 [CHS].zip", null, $"{first}/01.ass", $"{second}/01.ass");
+        var viewModel = await ScanAsync();
+        viewModel.TryCreatePlan(TransferMode.Copy)!.Items.Select(item => (item.File.Archive!.Folder, item.Status))
+            .Should().BeEquivalentTo([(first, TransferStatus.Ready), (second, TransferStatus.TitleTaken)]);
+
+        _directory.Write($"[VCB-Studio] {second} [01].mkv");
+        viewModel = await ScanAsync();
+        viewModel.VisibleFiles.Select(file => file.Preview.MatchedVideo!.Name).Should().Equal($"[VCB-Studio] {first} [01].mkv", $"[VCB-Studio] {second} [01].mkv");
     }
 
     [Fact]

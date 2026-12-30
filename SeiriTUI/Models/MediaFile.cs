@@ -25,6 +25,12 @@ public sealed class MediaFile(string path, MediaKind kind, MediaTags parsed, str
     /// <summary>按电影理解时的片名：不会在末尾数字处截断（如 Toy Story 3）。</summary>
     public string? MovieTitle { get; } = movieTitle;
 
+    /// <summary>
+    /// 用来与视频比较的片名，越靠前越可靠。压缩包里的字幕还包括各级文件夹和压缩包上的片名：
+    /// 各季片名不同的动画，经常只有文件夹写明是哪一季。
+    /// </summary>
+    public IReadOnlyList<string> Titles { get; init; } = parsed.ShowName is { } title ? [title] : [];
+
     /// <summary>文件名写明是某一集的另一个版本（[23(Non Telop Ver.)]），与正片重名时让出名称。</summary>
     public bool IsAlternateVersion { get; init; }
 
@@ -58,6 +64,7 @@ public sealed class MediaFile(string path, MediaKind kind, MediaTags parsed, str
     {
         BaseName = BaseName,
         IsAlternateVersion = IsAlternateVersion,
+        Titles = Titles,
         Probed = Probed,
         Overrides = Overrides,
         IsChecked = IsChecked,
@@ -74,6 +81,15 @@ public sealed class MediaFile(string path, MediaKind kind, MediaTags parsed, str
 public sealed record NamePreview(string RelativePath, MediaFile? MatchedVideo = null, bool EpisodeAssumed = false, bool AlternateVersion = false, bool VideoAmbiguous = false)
 {
     public static readonly NamePreview Empty = new("");
+
+    /// <summary>字幕只凭季和集匹配到视频，片名写法不同。与片名相同的字幕重名时让出名称。</summary>
+    public bool TitleUnconfirmed { get; init; }
+
+    /// <summary>字幕有好几季，匹配到的视频没有写季，暂按第 1 季处理。</summary>
+    public bool SeasonAssumed { get; init; }
+
+    /// <summary>字幕属于哪一季，而那一季没有视频。压缩包里这样的字幕不解压；其他情况为 null。</summary>
+    public int? SeasonWithoutVideo { get; init; }
 
     public string FileName => System.IO.Path.GetFileName(RelativePath);
 }
