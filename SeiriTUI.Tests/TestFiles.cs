@@ -50,7 +50,9 @@ internal sealed class TemporaryDirectory : IDisposable
         return path;
     }
 
-    public string[] Names() => [.. Directory.GetFiles(FullName, "*", SearchOption.AllDirectories).Select(path => Path.GetRelativePath(FullName, path)).Order(StringComparer.Ordinal)];
+    /// <summary>目录里的所有文件，在任何系统上都用 "/" 分隔文件夹。</summary>
+    public string[] Names() => [.. Directory.GetFiles(FullName, "*", SearchOption.AllDirectories)
+        .Select(path => Path.GetRelativePath(FullName, path).Replace(Path.DirectorySeparatorChar, '/')).Order(StringComparer.Ordinal)];
 
     public void Dispose() => _directory.Delete(recursive: true);
 }

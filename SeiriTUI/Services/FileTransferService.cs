@@ -145,7 +145,7 @@ public sealed partial class FileTransferService(Func<string, string, bool>? isSa
     private static void CreateHardLink(string source, string destination)
     {
         bool created = OperatingSystem.IsWindows()
-            ? CreateHardLinkW(destination, source, IntPtr.Zero)
+            ? CreateHardLinkW(WithoutLengthLimit(Path.GetFullPath(destination)), WithoutLengthLimit(Path.GetFullPath(source)), IntPtr.Zero)
             : Link(source, destination) == 0;
         if (created) return;
 
@@ -154,6 +154,18 @@ public sealed partial class FileTransferService(Func<string, string, bool>? isSa
         throw new IOException(error == crossDevice
             ? "源文件与目标不在同一个文件系统，无法创建硬链接"
             : $"创建硬链接失败：{Marshal.GetPInvokeErrorMessage(error)}");
+    }
+
+    /// <summary>
+    /// 直接调用 Windows 接口时，超过 260 个字符的路径要加上这个前缀，番剧的文件名加上目录很容易超过。
+    /// .NET 自己的文件操作会自动处理。
+    /// </summary>
+    /// <param name="path">完整路径</param>
+    public static string WithoutLengthLimit(string path)
+    {
+        const string prefix = @"\\?\";
+        if (path.StartsWith(prefix, StringComparison.Ordinal)) return path;
+        return path.StartsWith(@"\\", StringComparison.Ordinal) ? $@"{prefix}UNC\{path[2..]}" : prefix + path;
     }
 
     [LibraryImport("kernel32.dll", EntryPoint = "CreateHardLinkW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]

@@ -47,13 +47,25 @@ dotnet build SeiriTUI.slnx
 dotnet test --solution SeiriTUI.slnx
 ```
 
-### 3. 安装 deb 包
+### 3. 下载安装
 
-GitHub Actions 会自动构建并发布 deb 包，在 Release 页面下载安装后，在终端执行 `seiri-tui` 即可运行。
+GitHub Actions 会自动构建并发布以下安装包，在 [Release 页面](https://github.com/Gladtbam/Seiri-TUI/releases)下载：
+
+| 系统 | 文件 | 安装方法 |
+| --- | --- | --- |
+| Debian 12 / 13（x64） | `seiri-tui_*_debian-*-x64.deb` | 用 `apt install ./文件名.deb` 安装 |
+| Windows 10 / 11（x64） | `seiri-tui_*_windows-x64.zip` | 解压到任意目录即可，不需要安装 .NET |
+
+然后在终端执行 `seiri-tui`，或带上目录，如 `seiri-tui "D:\番剧\某动画"`。在 Windows 上：
+
+* 建议使用 [Windows Terminal](https://aka.ms/terminal)，旧版控制台可能缺少部分符号。
+* 把 `seiri-tui.exe` 所在目录加入 `PATH` 后，才能在其他目录直接执行 `seiri-tui`。
+* 程序没有数字签名，首次运行时 SmartScreen 可能会拦截，点击“更多信息”→“仍要运行”。
+* 硬链接要求源文件和输出目录在同一个 NTFS 分区。
 
 ### 4. 读取媒体信息（可选）
 
-程序启动时会在 `PATH` 中查找以下工具，找到后用它读取视频真实的分辨率、视频编码、色深、音频编码和声道数，比文件名识别更准确。都没有安装时只按文件名识别，其他功能不受影响。
+程序启动时会在 `PATH` 中查找以下工具（Windows 上还会查找 MKVToolNix 的默认安装目录），找到后用它读取视频真实的分辨率、视频编码、色深、音频编码和声道数，比文件名识别更准确。都没有安装时只按文件名识别，其他功能不受影响。
 
 | 工具 | 来自 | 说明 |
 | --- | --- | --- |
@@ -61,8 +73,9 @@ GitHub Actions 会自动构建并发布 deb 包，在 Release 页面下载安装
 | `mkvmerge` | mkvtoolnix | 没有 `ffprobe` 时使用 |
 
 ```bash
-sudo apt install ffmpeg   # Debian / Ubuntu
-brew install ffmpeg       # macOS
+sudo apt install ffmpeg      # Debian / Ubuntu
+winget install Gyan.FFmpeg   # Windows
+brew install ffmpeg          # macOS
 ```
 
 ## 📖 使用指南

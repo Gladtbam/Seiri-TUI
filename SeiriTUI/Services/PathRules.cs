@@ -13,7 +13,9 @@ public static class PathRules
     public static string Expand(string path)
     {
         path = path.Trim();
-        if (path == "~" || path.StartsWith("~/", StringComparison.Ordinal))
+        // Windows 的路径里不会有引号。Windows PowerShell 和 cmd 会把 "D:\My Show\" 末尾的 \" 当成一个引号传进来。
+        if (OperatingSystem.IsWindows()) path = path.Replace("\"", "");
+        if (path == "~" || path.StartsWith("~/", StringComparison.Ordinal) || (OperatingSystem.IsWindows() && path.StartsWith(@"~\", StringComparison.Ordinal)))
             path = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + path[1..];
         return path.Length == 0 ? "" : Path.GetFullPath(path);
     }

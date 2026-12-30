@@ -1,17 +1,23 @@
-name: Build and Release DEB
+name: Build and Release
 
 on:
   push:
     tags:
       - 'v*' 
+  # 手动运行时只测试和打包，不发布，可以在打标签之前检查各平台的安装包
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   test:
-    name: Run Tests
-    runs-on: ubuntu-latest
+    name: Run Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['ubuntu-latest', 'windows-latest']
 
     steps:
     - uses: actions/checkout@v6
@@ -108,12 +114,72 @@ jobs:
           name: deb-debian${{ matrix.debian }}
           path: /tmp/seiri-tui_${{ env.VERSION }}_debian-${{ matrix.debian }}-x64.deb
 
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Set version
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VERSION" =~ ^[0-9] ]]; then VERSION="0.0.1"; fi
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+
+      - name: Publish AOT
+        shell: bash
+        run: |
+          dotnet publish SeiriTUI/SeiriTUI.csproj \
+            -c Release \
+            -r win-x64 \
+            -p:PublishAot=true \
+            -p:Version=${{ env.VERSION }} \
+            --self-contained true \
+            -o ./publish
+
+      - name: Build ZIP package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory package | Out-Null
+          Copy-Item publish/SeiriTUI.exe package/seiri-tui.exe
+          Copy-Item LICENSE package/LICENSE.txt
+          Compress-Archive -Path package/* -DestinationPath "seiri-tui_${{ env.VERSION }}_windows-x64.zip"
+
+      # 单元测试运行的不是 AOT 程序，这里在真正的控制台窗口里启动一次打包好的程序
+      - name: Check the packaged program
+        shell: pwsh
+        run: |
+          Expand-Archive "seiri-tui_${{ env.VERSION }}_windows-x64.zip" -DestinationPath check
+          $version = & ./check/seiri-tui.exe --version
+          if ($LASTEXITCODE -ne 0 -or -not $version) { throw "程序无法运行，退出码 $LASTEXITCODE" }
+          Write-Output "版本 $version"
+
+          $app = Start-Process ./check/seiri-tui.exe -ArgumentList check -PassThru
+          Start-Sleep -Seconds 10
+          if ($app.HasExited) { throw "界面启动后退出，退出码 $($app.ExitCode)" }
+          Stop-Process -Id $app.Id
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64
+          path: seiri-tui_${{ env.VERSION }}_windows-x64.zip
+          if-no-files-found: error
+
   release:
-    needs: build-deb
+    needs: [build-deb, build-windows]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:
-      - name: Download all DEBs
+      - name: Download all packages
         uses: actions/download-artifact@v8
         with:
           path: release-artifacts
@@ -122,5 +188,8 @@ jobs:
       - name: Create Release and Upload Assets
         uses: softprops/action-gh-release@v2
         with:
-          files: release-artifacts/*.deb
+          files: |
+            release-artifacts/*.deb
+            release-artifacts/*.zip
+          fail_on_unmatched_files: true
           generate_release_notes: true

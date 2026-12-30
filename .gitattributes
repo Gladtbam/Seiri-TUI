@@ -1,0 +1,2 @@
+# Windows 上检出时也保持 LF，避免源码里的多行文字混入 \r
+* text=auto eol=lf

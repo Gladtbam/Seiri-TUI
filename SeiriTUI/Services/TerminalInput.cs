@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace SeiriTUI.Services;
 
@@ -25,6 +26,9 @@ public sealed partial class TerminalInput : IDisposable
     private readonly byte[] _original = new byte[256];
     private readonly bool _active;
 
+    // Windows 的代码页属于整个控制台窗口，不改回去的话，之后在同一个窗口里运行的其他程序可能显示乱码。
+    private readonly Encoding _inputEncoding = Console.InputEncoding, _outputEncoding = Console.OutputEncoding;
+
     /// <summary>
     /// 在界面启动前关闭回显。Terminal.Gui 退出时会恢复到它启动时的状态，也就是仍然没有回显，
     /// 这样收尾期间到达的输入不会显示出来。
@@ -49,12 +53,29 @@ public sealed partial class TerminalInput : IDisposable
 
     public void Dispose()
     {
+        if (OperatingSystem.IsWindows())
+        {
+            RestoreWindowsConsole();
+            return;
+        }
         // 异常退出时界面可能没有正常关闭，这里再次关闭鼠标上报并显示光标。
         Console.Write(CloseInterface);
         if (!_active) return;
         Console.Write(StatusQuery);
         DiscardUntilReply(Read, ReplyTimeout);
         Restore();
+    }
+
+    /// <summary>
+    /// 在 Windows 上，按键和鼠标都先进入控制台的输入缓冲区，清空即可，不需要询问终端。
+    /// 这时 Terminal.Gui 已经还原了控制台模式，再输出转义序列会在旧版控制台里显示成乱码。
+    /// </summary>
+    private void RestoreWindowsConsole()
+    {
+        if (!Console.IsInputRedirected)
+            while (Console.KeyAvailable) Console.ReadKey(intercept: true);
+        Console.InputEncoding = _inputEncoding;
+        Console.OutputEncoding = _outputEncoding;
     }
 
     /// <summary>丢弃输入，直到读到状态查询的回应、超时或终端关闭。</summary>

@@ -15,14 +15,13 @@ if (args is ["-v" or "--version"])
     return 0;
 }
 
-Console.OutputEncoding = Encoding.UTF8;
-Console.InputEncoding = Encoding.UTF8;
-
 var viewModel = new MainViewModel(new FileTransferService(), MediaProbe.Detect());
 if (args.Length > 0) viewModel.SourceDirectory = PathRules.Expand(args[0]);
 
 // 按相反顺序释放：先关闭界面，再由 TerminalInput 收尾并恢复终端设置。
 using var terminal = new TerminalInput();
+Console.OutputEncoding = Encoding.UTF8;
+Console.InputEncoding = Encoding.UTF8;
 using var app = Application.Create().Init();
 using var window = new MainWindow(viewModel);
 // 扫描要在主循环启动后进行，这样媒体信息读取的后续步骤才会回到界面线程。

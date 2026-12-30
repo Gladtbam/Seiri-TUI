@@ -58,7 +58,7 @@ public sealed class FileTransferServiceTests : IDisposable
 
         await (acrossVolumes ? _acrossVolumes : _service).TransferAsync(source, _directory["Season 01/b.mkv"], TransferMode.Move);
 
-        _directory.Names().Should().Equal(Path.Combine("Season 01", "b.mkv"));
+        _directory.Names().Should().Equal("Season 01/b.mkv");
         File.ReadAllText(_directory["Season 01/b.mkv"]).Should().Be("内容");
     }
 
@@ -84,6 +84,26 @@ public sealed class FileTransferServiceTests : IDisposable
         File.AppendAllText(source, "改动");
         File.ReadAllText(_directory["名称 带空格 & 'quotes'.mkv"]).Should().Be("内容改动");
     }
+
+    /// <summary>Windows 上超过 260 个字符的路径需要特殊处理。</summary>
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public async Task LongPathsWork(TransferMode mode)
+    {
+        string folder = string.Join('/', Enumerable.Repeat(new string('a', 100), 3));
+        string source = _directory.Write($"{folder}/a.mkv", "内容");
+
+        await _service.TransferAsync(Path.GetFullPath(source), Path.GetFullPath(_directory[$"{folder}/b.mkv"]), mode);
+
+        File.ReadAllText(_directory[$"{folder}/b.mkv"]).Should().Be("内容");
+        File.Exists(source).Should().Be(mode != TransferMode.Move);
+    }
+
+    [Theory]
+    [InlineData(@"D:\番剧\a.mkv", @"\\?\D:\番剧\a.mkv")]
+    [InlineData(@"\\nas\media\a.mkv", @"\\?\UNC\nas\media\a.mkv")]
+    [InlineData(@"\\?\D:\a.mkv", @"\\?\D:\a.mkv")]
+    public void WindowsPathsCanExceedTheLengthLimit(string path, string expected) => FileTransferService.WithoutLengthLimit(path).Should().Be(expected);
 
     [Fact]
     public async Task MoveCanChangeOnlyLetterCase()
