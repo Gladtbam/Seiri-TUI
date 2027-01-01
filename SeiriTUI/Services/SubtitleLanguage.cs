@@ -127,7 +127,13 @@ public static partial class SubtitleLanguage
     public static (string? Code, string? BilingualLabel) Detect(string nameWithoutExtension, int titleEnd = 0)
     {
         string text = TrimFlags(nameWithoutExtension);
-        if (Trailing().Match(text) is { Success: true } trailing) return Classify(trailing);
+        if (Trailing().Match(text) is { Success: true } trailing)
+        {
+            var (code, label) = Classify(trailing);
+            return (code, label ?? ReadLabelAtEnd(text[..trailing.Index]).BilingualLabel);
+        }
+        // 2.2.0 及以前的写法：视频名.zh-Hans.简日双语(字幕组)。视频名里也可能有语言标识，以末尾的为准。
+        if (ReadLabelAtEnd(text) is { Code: not null } previous) return previous;
 
         ReadOnlySpan<Regex> rules = [BilingualAnywhere(), SimplifiedAnywhere(), TraditionalAnywhere(), EnglishAnywhere(), JapaneseAnywhere()];
         foreach (var rule in rules)
@@ -156,6 +162,17 @@ public static partial class SubtitleLanguage
             if (next.Length == text.Length) return text;
             text = next;
         }
+    }
+
+    /// <summary>
+    /// 本程序给双语字幕的命名是 视频名.简日双语(字幕组).zh-Hans.ass，标签在语言代码前面，字幕组可能没有。
+    /// 只认完全相同的写法，别处的 [简日双语] 说的可能是视频的内嵌字幕。
+    /// </summary>
+    private static (string? Code, string? BilingualLabel) ReadLabelAtEnd(string text)
+    {
+        foreach (var (_, code, label) in BilingualNames)
+            if (text.EndsWith($".{label}", StringComparison.Ordinal) || (text.EndsWith(')') && text.Contains($".{label}(", StringComparison.Ordinal))) return (code, label);
+        return (null, null);
     }
 
     private static string TrimFlags(string text)

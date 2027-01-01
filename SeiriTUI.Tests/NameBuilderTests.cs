@@ -98,7 +98,7 @@ public class NameBuilderTests
     [Fact]
     public void StartEpisodeNumbersFilesInOrderAndKeepsSubtitlesWithTheirVideo()
         => Number(10, "E01.mkv", "E01.sc.ass", "E01.jptc.ass", "E02.mkv", "Random.mkv").Should().Equal(
-            "S - S01E10.mkv", "S - S01E10.zh-Hans.ass", "S - S01E10.zh-Hant.繁日雙語.ass", "S - S01E11.mkv", "S - S01E12.mkv");
+            "S - S01E10.mkv", "S - S01E10.zh-Hans.ass", "S - S01E10.繁日雙語.zh-Hant.ass", "S - S01E11.mkv", "S - S01E12.mkv");
 
     [Fact]
     public void StartEpisodeKeepsRangeLengthAndContinuesAfterIt()
@@ -118,7 +118,7 @@ public class NameBuilderTests
         NameOf(Raw("a.mkv", tags)).Should().Be("Show - S01E01.mkv");
         NameOf(Raw("a.mka", tags)).Should().Be("Show - S01E01.mka");
         NameOf(Raw("a.srt", tags with { Language = null }), global: new MediaTags { Language = "zh-CN" }).Should().Be("Show - S01E01.zh-CN.srt");
-        NameOf(Raw("a.ass", tags with { BilingualLabel = "简日双语" })).Should().Be("Show - S01E01.zh-Hans.简日双语.ass");
+        NameOf(Raw("a.ass", tags with { BilingualLabel = "简日双语" })).Should().Be("Show - S01E01.简日双语.zh-Hans.ass");
     }
 
     /// <summary>播放器要求字幕与视频的主文件名一致，因此字幕也必须使用从视频读到的参数。</summary>
@@ -143,8 +143,8 @@ public class NameBuilderTests
     [InlineData(null, "zh-CN", null, "video.zh-CN.ass")]
     [InlineData("GroupName", null, null, "video.GroupName.ass")]
     [InlineData(null, null, null, "video.ass")]
-    [InlineData(null, "zh-Hans", "简日双语", "video.zh-Hans.简日双语.ass")]
-    [InlineData("Group", "zh-Hant", "繁日雙語", "video.zh-Hant.繁日雙語(Group).ass")]
+    [InlineData(null, "zh-Hans", "简日双语", "video.简日双语.zh-Hans.ass")]
+    [InlineData("Group", "zh-Hant", "繁日雙語", "video.繁日雙語(Group).zh-Hant.ass")]
     public void SubtitleIsNamedAfterMatchedVideo(string? group, string? language, string? label, string expected)
     {
         var video = Raw("video.mkv", new MediaTags { Season = 1, Episode = 1, Resolution = "1080p" });
@@ -175,8 +175,11 @@ public class NameBuilderTests
     [InlineData(".zh-Hans", ".zh-Hans")]
     [InlineData(".SweetSub", ".SweetSub")]
     [InlineData(".北宇治字幕组.zh-Hant", ".北宇治字幕组.zh-Hant")]
-    [InlineData(".zh-Hans.简日双语", ".zh-Hans.简日双语")]
-    [InlineData(".zh-Hans.简日双语(Sakurato)", ".zh-Hans.简日双语(Sakurato)")]
+    [InlineData(".简日双语.zh-Hans", ".简日双语.zh-Hans")]
+    [InlineData(".简日双语(Sakurato).zh-Hans", ".简日双语(Sakurato).zh-Hans")]
+    [InlineData(".繁日雙語(c.c动漫).zh-Hant", ".繁日雙語(c.c动漫).zh-Hant")]
+    [InlineData(".zh-Hans.简日双语", ".简日双语.zh-Hans")] // 2.2.0 及以前把语言放在标签前面
+    [InlineData(".zh-Hans.简日双语(Sakurato)", ".简日双语(Sakurato).zh-Hans")]
     [InlineData(".sc", ".VCB-Studio.zh-Hans")]
     public void SubtitlesAlreadyNamedAfterTheVideoStayTheSame(string suffix, string expected)
     {
@@ -186,6 +189,24 @@ public class NameBuilderTests
 
         subtitle.Overrides = new MediaTags { ReleaseGroup = "Mine" };
         Build(WorkMode.Subtitle, Parsed($"{video}.mkv"), subtitle)[1].FileName.Should().Contain("Mine", "手动填写的字幕组优先");
+    }
+
+    /// <summary>视频名里的双语标签说的是内嵌字幕，外挂的单语字幕不能跟着变成双语。</summary>
+    [Theory]
+    [InlineData("Show.S01E05.简日双语.zh-Hans.ass", "Show.S01E05.简日双语.zh-Hans.ass")]
+    [InlineData("Show.S01E05.简日双语.SweetSub.zh-Hans.ass", "Show.S01E05.简日双语.SweetSub.zh-Hans.ass")]
+    [InlineData("Show.S01E05.简日双语.简日双语(SweetSub).zh-Hans.ass", "Show.S01E05.简日双语.简日双语(SweetSub).zh-Hans.ass")]
+    public void LabelInTheVideoNameDoesNotBelongToTheSubtitle(string subtitle, string expected)
+        => Build(WorkMode.Subtitle, Parsed("Show.S01E05.简日双语.mkv"), Parsed(subtitle))[1].FileName.Should().Be(expected);
+
+    /// <summary>视频名里有别的语言标识时，已经改好名的字幕仍以自己末尾的语言为准，包括旧版写出的名称。</summary>
+    [Theory]
+    [InlineData(".zh-Hans.简英双语(SweetSub)")]
+    [InlineData(".简英双语(SweetSub).zh-Hans")]
+    public void LanguageInTheVideoNameDoesNotReplaceTheSubtitleLanguage(string suffix)
+    {
+        const string video = "[Group][Show][01][1080P][CHT_JPN][HEVC-10bit AAC]";
+        Build(WorkMode.Subtitle, Parsed($"{video}.mkv"), Parsed($"{video}{suffix}.ass"))[1].FileName.Should().Be($"{video}.简英双语(SweetSub).zh-Hans.ass");
     }
 
     [Fact]

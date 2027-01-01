@@ -237,7 +237,10 @@ public class FileNameParserTests
     [InlineData("Show.S01E05.中英字幕.ass", "zh", "中英双语")]
     [InlineData("Show.S01E05.中英双字.ass", "zh", "中英双语")]
     [InlineData("Show [02][中日双语].ass", "zh", "中日双语")]
-    [InlineData("Show - S01E01.zh-Hans.简日双语.ass", "zh-Hans", "简日双语")] // 本程序自己的输出
+    [InlineData("Show - S01E01.简日双语.zh-Hans.ass", "zh-Hans", "简日双语")] // 本程序自己的输出
+    [InlineData("Show - S01E01.繁日雙語(Group).zh-Hant.ass", "zh-Hant", "繁日雙語")]
+    [InlineData("Show - S01E01.中英双语(c.c动漫).zh.default.ass", "zh", "中英双语")]
+    [InlineData("Show - S01E01.zh-Hans.简日双语.ass", "zh-Hans", "简日双语")] // 2.2.0 及以前的输出
     [InlineData("Show - S01E01.zh-Hant.繁日雙語(Group).ass", "zh-Hant", "繁日雙語")]
     public void DetectsBilingualSubtitles(string name, string language, string label)
     {
@@ -258,9 +261,9 @@ public class FileNameParserTests
     [InlineData("Show - S01E01 - [BDRip-1080p][AAC 2.0][x265 10bit]-VCB-Studio.mkv")]
     [InlineData("Show - S02E01-E03 - [WEBDL-1080p][E-AC-3 5.1][x264 8bit]-NTb.mkv")]
     [InlineData("Show - S00E03 - [BD-1080p][FLAC 2.0][x265 10bit]-CASO&DMG&SumiSora&VCB-Studio.zh-Hans.ass")]
-    [InlineData("Show - S01E01.zh-Hans.简日双语.ass")]
-    [InlineData("Show - S01E01.zh-Hant.繁英雙語.ass")]
-    [InlineData("Show - S01E01.zh.中英双语.ass")]
+    [InlineData("Show - S01E01.简日双语.zh-Hans.ass")]
+    [InlineData("Show - S01E01.繁英雙語.zh-Hant.ass")]
+    [InlineData("Show - S01E01.中英双语.zh.ass")]
     [InlineData("Show - S01E01 - [TVRip-1080p][PCM 6.1][VP9].mkv")]
     [InlineData("Show - S01E01.mkv")]
     public void NamingIsStableWhenRepeated(string name) => TestFiles.NameOf(TestFiles.Parsed(name)).Should().Be(name);

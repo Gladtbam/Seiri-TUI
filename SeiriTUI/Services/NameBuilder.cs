@@ -80,7 +80,7 @@ public static class NameBuilder
     }
 
     /// <summary>
-    /// 视频名.[字幕组].[语言].ass；双语字幕为 视频名.[语言].双语标签(字幕组).ass。
+    /// 视频名.[字幕组].[语言].ass；双语字幕为 视频名.双语标签(字幕组).[语言].ass。
     /// 视频保持原名，字幕留在视频所在的目录层级，因此这里不使用季文件夹。
     /// </summary>
     private static NamePreview BuildSubtitle(MediaFile file, VideoMatch match, NamingOptions options)
@@ -89,15 +89,10 @@ public static class NameBuilder
         string baseName = video is not null
             ? Path.GetFileNameWithoutExtension(video.Name)
             : EpisodeName(tags, tags.Season ?? 1);
-        if (video is not null && TryReadGroup(file, baseName, out string? named))
-            tags = tags with { ReleaseGroup = file.Overrides.ReleaseGroup ?? options.Global.ReleaseGroup ?? named };
+        if (video is not null && TryReadSuffix(file, baseName, out string? named, out string? label))
+            tags = tags with { ReleaseGroup = file.Overrides.ReleaseGroup ?? options.Global.ReleaseGroup ?? named, BilingualLabel = label };
 
-        string?[] parts = tags.BilingualLabel is { } label
-            ? [tags.Language, tags.ReleaseGroup is { } group ? $"{label}({group})" : label]
-            : [tags.ReleaseGroup, tags.Language];
-        string suffix = string.Concat(parts.Where(part => part is not null).Select(part => $".{part}"));
-
-        return new NamePreview(SafeFileName($"{baseName}{suffix}{file.Extension}"), video,
+        return new NamePreview(SafeFileName($"{baseName}{LanguageSuffix(tags, tags.ReleaseGroup)}{file.Extension}"), video,
             EpisodeAssumed: tags.Episode is null, AlternateVersion: IsAlternateVersion(file), VideoAmbiguous: match.IsAmbiguous)
         {
             TitleUnconfirmed = match.Distance > VideoMatcher.SameTitle && video is not null,
@@ -107,21 +102,28 @@ public static class NameBuilder
     }
 
     /// <summary>
-    /// 已经按上面的格式命名的字幕，从视频名后面的部分读取字幕组，没有写明时为 null。
+    /// 已经按上面的格式命名的字幕，从视频名后面的部分读取字幕组和双语标签，没有写明时为 null。
     /// 整个文件名里最先出现的是视频的发布组，把它当成字幕组的话，每次重新扫描都会再改一次名。
     /// </summary>
-    private static bool TryReadGroup(MediaFile file, string videoName, out string? group)
+    private static bool TryReadSuffix(MediaFile file, string videoName, out string? group, out string? label)
     {
-        group = null;
+        (group, label) = (null, file.Parsed.BilingualLabel);
         string name = Path.GetFileNameWithoutExtension(file.Name);
         if (name == videoName) return true;
         if (!name.StartsWith(videoName + ".", StringComparison.Ordinal)) return false;
 
         string suffix = name[(videoName.Length + 1)..];
         if (file.Parsed.Language is not { } language) group = suffix;
-        else if (suffix.EndsWith("." + language, StringComparison.Ordinal)) group = suffix[..^(language.Length + 1)];
+        else if (suffix == language) label = null; // 双语标签是视频名里的，不是这个字幕的
+        else if (suffix.EndsWith("." + language, StringComparison.Ordinal))
+        {
+            string rest = suffix[..^(language.Length + 1)];
+            if (label is not null && rest.StartsWith(label + "(", StringComparison.Ordinal) && rest[^1] == ')') group = rest[(label.Length + 1)..^1];
+            else if (rest != label) (group, label) = (rest, null);
+        }
+        // 2.2.0 及以前的双语字幕把语言放在标签前面：视频名.zh-Hans.简日双语(字幕组).ass。
         else if (suffix.StartsWith(language + ".", StringComparison.Ordinal) && suffix.IndexOf('(') is > 0 and var open && suffix[^1] == ')') group = suffix[(open + 1)..^1];
-        else return suffix == language || suffix == $"{language}.{file.Parsed.BilingualLabel}";
+        else return suffix == $"{language}.{label}";
         return true;
     }
 
@@ -170,10 +172,13 @@ public static class NameBuilder
     }
 
     /// <summary>只有字幕需要语言后缀，播放器靠它区分外挂字幕。</summary>
-    private static string LanguageSuffix(MediaFile file, MediaTags tags)
+    private static string LanguageSuffix(MediaFile file, MediaTags tags) => file.Kind == MediaKind.Subtitle ? LanguageSuffix(tags, group: null) : "";
+
+    /// <summary>语言放在最后，紧挨扩展名：Plex 的文档只列了这种写法，mpv 也只从末尾读取语言。</summary>
+    private static string LanguageSuffix(MediaTags tags, string? group)
     {
-        if (file.Kind != MediaKind.Subtitle || tags.Language is null) return "";
-        return tags.BilingualLabel is null ? $".{tags.Language}" : $".{tags.Language}.{tags.BilingualLabel}";
+        string? label = tags.BilingualLabel is { } bilingual && group is not null ? $"{bilingual}({group})" : tags.BilingualLabel ?? group;
+        return (label is null ? "" : $".{label}") + (tags.Language is null ? "" : $".{tags.Language}");
     }
 
     /// <summary>
