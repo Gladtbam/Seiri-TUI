@@ -447,6 +447,44 @@ public sealed class SubtitleArchiveTests : IDisposable
         (await PlanAsync()).Should().BeEquivalentTo([("Okusama ga Seitokaichou!", null, TransferStatus.Unneeded), ("Okusama ga Seitokaichou!+!", (string?)video, TransferStatus.Ready)]);
     }
 
+    /// <summary>真实的合集字幕包：每部作品前面有排列编号，既有 TV 版又有剧场版和 PV。编号以前被当成集数，剧场版匹配不上，TV 版第 1 集却配了上来。</summary>
+    [Theory]
+    [InlineData("planetarian ~Hoshi no Hito~ - [BDRip-1080p][FLAC 2.0][x265 10bit]-VCB-Studio.mkv", "02")]
+    [InlineData("planetarian ~Hoshi no Hito~ (2016) [1080p].mkv", "02")]
+    [InlineData("[VCB-Studio] planetarian ~Yuki Kenkyuu (Snow Globe)~ [Ma10p_1080p].mkv", "03")]
+    [InlineData("[VCB-Studio] planetarian ~Chiisana Hoshi no Yume~ [{0}][Ma10p_1080p].mkv", "01")]
+    public async Task NumbersInFrontOfTheGroupAreOnlyTheOrder(string video, string expected)
+    {
+        const string root = "[XKsub] Planetarian Collection [CHS_JPN]";
+        Zip("[XKsub] Planetarian Collection [BDRip][Subtitles].zip", "utf-8",
+            $"{root}/00 - PV/00 - [XKsub]「planetarian ～ちいさなほしのゆめ～」PV.sc_jp.ass",
+            $"{root}/00 - PV/00 - [XKsub]「劇場版 planetarian ～星の人～」第二弾予告編.sc_jp.ass",
+            $"{root}/01 - Planetarian ~Chiisana Hoshi no Yume~/01 - [XKsub] Planetarian ~Chiisana Hoshi no Yume~ [01].sc_jp.ass",
+            $"{root}/01 - Planetarian ~Chiisana Hoshi no Yume~/01 - [XKsub] Planetarian ~Chiisana Hoshi no Yume~ [02].sc_jp.ass",
+            $"{root}/02 - Planetarian ~Hoshi no Hito~/02 - [XKsub] Planetarian ~Hoshi no Hito~.sc_jp.ass",
+            $"{root}/03 - Planetarian ~Yuki Kenkyuu (Snow Globe)~/03 - [XKsub] Planetarian ~Yuki Kenkyuu (Snow Globe)~.sc_jp.ass");
+        string[] videos = [.. new[] { string.Format(video, "01"), string.Format(video, "02") }.Distinct()];
+        foreach (string name in videos) _directory.Write(name);
+
+        var viewModel = await ScanAsync();
+        var plan = viewModel.TryCreatePlan(TransferMode.Copy)!;
+        plan.Ready.Should().OnlyContain(item => item.File.Name.StartsWith($"{expected} - [XKsub]") && !item.File.Preview.EpisodeAssumed);
+        plan.Ready.Select(item => item.File.Preview.RelativePath).Should().Equal(videos.Select(name => $"{Path.GetFileNameWithoutExtension(name)}.简日双语(XKsub).zh-Hans.ass"));
+        plan.Rejected.Should().HaveCount(6 - videos.Length).And.OnlyContain(item => item.Status == TransferStatus.Unneeded);
+    }
+
+    /// <summary>文件名没有片名时，看文件夹上的。开头的编号不算片名，"86 - Eighty Six" 的却是。</summary>
+    [Theory]
+    [InlineData("02 - Tenki no Ko/字幕.chs.ass", "Tenki no Ko (2019) [1080p].mkv")]
+    [InlineData("3. Suzume no Tojimari/字幕.chs.ass", "Suzume no Tojimari (2022) [1080p].mkv")]
+    [InlineData("86 - Eighty Six/字幕.chs.ass", "86 - Eighty Six [1080p].mkv")]
+    public void OrderInFolderNamesIsIgnored(string entry, string video)
+    {
+        var subtitle = SubtitleArchive.Read(Zip("Collection.zip", "utf-8", entry)).Single();
+        MediaFile[] videos = [.. new[] { "Tenki no Ko (2019) [1080p].mkv", "Suzume no Tojimari (2022) [1080p].mkv", "86 - Eighty Six [1080p].mkv" }.Select(TestFiles.Parsed)];
+        NameBuilder.Build([subtitle, .. videos], new NamingOptions(WorkMode.Subtitle, MediaTags.Empty))[0].MatchedVideo?.Name.Should().Be(video);
+    }
+
     /// <summary>不同字幕组的译名不同，放在同一个文件夹里时两个都要。</summary>
     [Fact]
     public async Task OtherGroupsInTheSameFolderAreKept()

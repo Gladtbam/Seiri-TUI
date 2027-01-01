@@ -1,5 +1,7 @@
 using SeiriTUI.Models;
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace SeiriTUI.Services;
 
@@ -9,7 +11,8 @@ namespace SeiriTUI.Services;
 /// <param name="Distance">字幕与视频的片名相差多远，见 <see cref="VideoMatcher.DistanceOf"/></param>
 /// <param name="SeasonAssumed">字幕有好几季，而这个视频没有写季，暂按第 1 季匹配</param>
 /// <param name="Unneeded">字幕包里还有其他季或其他作品，这个字幕不是给这里的视频用的，内容是缺少哪种视频</param>
-public sealed record VideoMatch(MediaTags Tags, MediaFile? Video, int Distance = VideoMatcher.NoTitle, bool IsAmbiguous = false, bool SeasonAssumed = false, string? Unneeded = null);
+/// <param name="IsMovie">视频和字幕都没有集数，例如电影，不需要按第 1 集处理</param>
+public sealed record VideoMatch(MediaTags Tags, MediaFile? Video, int Distance = VideoMatcher.NoTitle, bool IsAmbiguous = false, bool SeasonAssumed = false, string? Unneeded = null, bool IsMovie = false);
 
 /// <summary>
 /// 为字幕寻找同一季同一集的视频。
@@ -22,7 +25,7 @@ public sealed record VideoMatch(MediaTags Tags, MediaFile? Video, int Distance =
 /// 字幕有好几季时（一个字幕包里放了全部季），没有写季的按第 1 季处理，否则每一季都会匹配到同一个视频。
 /// </para>
 /// </summary>
-public sealed class VideoMatcher
+public sealed partial class VideoMatcher
 {
     /// <summary>片名写法不同或没有写，只凭季和集匹配。</summary>
     public const int NoTitle = int.MaxValue;
@@ -36,9 +39,9 @@ public sealed class VideoMatcher
     /// <summary>文件名上的片名与视频完全相同，或者由用户填写。</summary>
     public const int SameTitle = 0;
 
-    /// <param name="Titles">片名的各个名称，保留标点</param>
+    /// <param name="Titles">片名的各个名称，保留标点，不含年份</param>
     /// <param name="Prefix">按这个视频改名后的字幕都以它开头，即不含扩展名的文件名加上点</param>
-    private readonly record struct Video(MediaFile File, int? Season, int? Episode, int Show, string[] Titles, string Prefix, bool SeasonAssumed);
+    private readonly record struct Video(MediaFile File, int? Season, int? Episode, int Show, string[] Titles, string Prefix, bool SeasonAssumed, int? Year);
 
     private readonly MediaTags _global;
     private readonly List<Video> _videos = [];
@@ -62,6 +65,9 @@ public sealed class VideoMatcher
 
     /// <summary>字幕包里既有正片又有特别篇，两者能够区分，没写季的就是正片。</summary>
     private readonly bool _specialsInPack;
+
+    /// <summary>同一部作品有好几集的字幕。它们不是电影的字幕，第 1 集也不是。</summary>
+    private readonly HashSet<MediaFile> _episodic;
 
     /// <summary>视频全都是特别篇，例如只扫描了 SPs 目录。</summary>
     private readonly bool _onlySpecialVideos;
@@ -92,6 +98,9 @@ public sealed class VideoMatcher
         _severalSeasons = subtitles.Select(EffectiveSeason).Where(season => season >= 1).Distinct().Skip(1).Any();
         _hasRegularEpisodes = subtitles.Exists(file => EffectiveSeason(file) != 0);
 
+        _episodic = [.. subtitles.Where(file => file.Parsed.Episode is not null && file.Overrides.Episode is null)
+            .GroupBy(file => (SourceOf(file), file.Archive?.Folder, file.Parsed.ShowName, file.Parsed.Season))
+            .Where(show => show.DistinctBy(file => file.Parsed.Episode).Skip(1).Any()).SelectMany(show => show)];
         _specialsInPack = subtitles.Exists(file => file.Archive is not null && SeasonOf(file) == 0);
         var entries = videos.ToList();
         // 全局名称对所有文件都一样，不能用来区分动画，这里只看视频自己的片名。
@@ -105,7 +114,7 @@ public sealed class VideoMatcher
             // 只有一季时季写不写都能匹配，但 "SPs" 目录里的视频不能配上正片的字幕。
             int? season = tags.Season ?? (_severalSeasons ? FileNameParser.SequelNumber(names[i]) ?? FolderSeason(file) : _specialsInPack && FolderSeason(file) == 0 ? 0 : null);
             bool assumed = season is null && _severalSeasons;
-            _videos.Add(new Video(file, assumed ? 1 : season, tags.Episode, _shows[Keys(names[i])[0]], ExactKeys(names[i]), Path.GetFileNameWithoutExtension(file.Name) + ".", assumed));
+            _videos.Add(new Video(file, assumed ? 1 : season, tags.Episode, _shows[Keys(names[i])[0]], ExactKeys(names[i]), Path.GetFileNameWithoutExtension(file.Name) + ".", assumed, YearOf(names[i])));
         }
 
         _onlySpecialVideos = _videos.Count > 0 && _videos.TrueForAll(video => video.Season == 0);
@@ -170,9 +179,11 @@ public sealed class VideoMatcher
             if (matches[file] is not { Video: null, IsAmbiguous: false, Unneeded: null } match) continue;
             if (match.Tags.Season is { } season && (_severalSeasons || (season == 0 && _hasRegularEpisodes)) && !_videos.Exists(video => video.Season == season))
                 matches[file] = match with { Unneeded = season == 0 ? "没有特别篇的视频" : $"没有第 {season} 季的视频" };
+            else if (file.IsExtra) matches[file] = match with { Unneeded = "没有花絮的视频" };
             else if (_onlySpecialVideos && match.Tags.Season != 0) matches[file] = match with { Unneeded = "没有正片的视频" };
             else if (file.Titles.Count > 0 && FindTitle(file.Titles, match.Tags.Season).Distance > closest)
                 matches[file] = match with { Unneeded = OtherShow };
+            else if (_episodic.Contains(file) && _videos.TrueForAll(video => video.Episode is null)) matches[file] = match with { Unneeded = "没有这一集的视频" };
         }
     }
 
@@ -186,13 +197,17 @@ public sealed class VideoMatcher
         // 同一集有几个视频时，确实识别到集数的优先于暂按第 1 集的花絮，版本相同的优先于另一个版本。
         var sameEpisode = _videos.Where(video => (video.Episode ?? 1) == (wanted.Episode ?? 1))
             .OrderBy(video => video.Episode is null)
-            .ThenBy(video => video.File.IsAlternateVersion != subtitle.IsAlternateVersion).ToList();
+            .ThenBy(video => video.File.IsAlternateVersion != subtitle.IsAlternateVersion)
+            .ThenBy(video => video.File.IsExtra != subtitle.IsExtra).ToList();
         var candidates = OfSameSeason(sameEpisode, wanted);
         var numbered = candidates.FindAll(video => video.Episode is not null);
 
         // 用户填写的名称最可靠，其次是文件名相同。
         if (subtitle.Overrides.ShowName is { } chosen && FindShow(chosen, wanted.Season) is { } chosenShow) return InShow(chosenShow, chosen) with { Distance = SameTitle };
         if (FindSameName(subtitle, candidates) is { File: not null } sameName) return Found(sameName, SameTitle);
+        if (FindMovie(subtitle) is { File: not null } movie) return Found(movie, SameTitle);
+        // 包里的 PV 和预告不是正片的字幕，即使片名相同。
+        if (subtitle is { IsExtra: true, Archive: not null, Overrides.Episode: null } && !candidates.Exists(video => video.File.IsExtra)) return new VideoMatch(wanted, null);
         if (FindTitle(subtitle.Titles, wanted.Season) is { Distance: < NoTitle } own)
         {
             // SPs 目录里的花絮与正片同名，写明集数的小剧场却另有片名。外层文件夹上的片名只与花絮相同时，不以它为准。
@@ -200,6 +215,9 @@ public sealed class VideoMatcher
             if (!onlyExtras) return InShow(own.Show, subtitle.Titles[own.Index]) with { Distance = own.Distance };
         }
         if (_global.ShowName is { } common && FindShow(common, wanted.Season) is { } commonShow) return InShow(commonShow, common);
+
+        // 有好几集的字幕不是电影的，第 1 集也不能配给没有集数的视频。
+        if (numbered.Count == 0 && _episodic.Contains(subtitle)) return new VideoMatch(wanted, null);
 
         bool several;
         if (wanted.Episode is null || numbered.Count == 0)
@@ -220,10 +238,23 @@ public sealed class VideoMatcher
         {
             // "K-ON!" 与 "K-ON!!" 只有标点不同。标点也相同的视频存在时，只看那些视频。
             bool exact = HasExactTitle(id, title);
-            return Found(OfSameSeason(sameEpisode.Where(video => video.Show == id && (!exact || IsExact(video, title))), wanted).FirstOrDefault(), NoTitle);
+            int? year = YearOf(title);
+            var found = OfSameSeason(sameEpisode.Where(video => video.Show == id && (!exact || IsExact(video, title)) && !IsOtherYear(video.Year, year)), wanted);
+            // 同名的新旧两版都在，字幕没有写年份。
+            if (year is null && found.Select(video => video.Year).OfType<int>().Distinct().Skip(1).Any()) return new VideoMatch(wanted, null, IsAmbiguous: true);
+            return Found(found.OrderBy(video => Math.Abs((video.Year ?? year ?? 0) - (year ?? video.Year ?? 0))).FirstOrDefault(), NoTitle);
         }
 
-        VideoMatch Found(Video video, int distance) => new(wanted, video.File, distance, SeasonAssumed: video.SeasonAssumed);
+        VideoMatch Found(Video video, int distance) => new(wanted, video.File, distance, SeasonAssumed: video.SeasonAssumed,
+            IsMovie: video is { File: not null, Episode: null } && video.File.IsExtra == subtitle.IsExtra);
+    }
+
+    /// <summary>"02 - 片名.ass" 单独看像第 2 集，但片名与一部电影相同时，开头的是排列顺序。</summary>
+    private Video FindMovie(MediaFile subtitle)
+    {
+        if (subtitle.Overrides.Episode is not null || subtitle.MovieTitle is not { } name || FileNameParser.WithoutOrderPrefix(name) is not { } title
+            || FindShow(title, null) is not { } show || _videos.Exists(video => video.Show == show && video.Episode is not null)) return default;
+        return _videos.Where(video => video.Show == show).OrderBy(video => video.File.IsExtra != subtitle.IsExtra).FirstOrDefault();
     }
 
     /// <summary>主文件名相同，或者已经按"视频名.字幕组.语言"改好了名。</summary>
@@ -244,7 +275,7 @@ public sealed class VideoMatcher
         return compatible.Select(video => video.Season).Distinct().Count() == 1 ? compatible : [];
     }
 
-    private static bool HasSeveralShows(IEnumerable<Video> videos) => videos.Select(video => (video.Show, video.Titles.FirstOrDefault())).Distinct().Skip(1).Any();
+    private static bool HasSeveralShows(IEnumerable<Video> videos) => videos.Select(video => (video.Show, video.Titles.FirstOrDefault(), video.Year)).Distinct().Skip(1).Any();
 
     private bool HasSeveralSeries(IEnumerable<Video> videos) => videos.Select(video => _series[video.Show]).Distinct().Skip(1).Any();
 
@@ -254,7 +285,11 @@ public sealed class VideoMatcher
     private (int Show, int Index, int Distance) FindTitle(IReadOnlyList<string> titles, int? season)
     {
         for (int i = 0; i < titles.Count; i++)
+        {
             if (FindShow(titles[i], season) is { } show) return (show, i, DistanceOf(i, HasExactTitle(show, titles[i])));
+            // 文件夹 "02 - 片名" 开头的是排列顺序
+            if (FileNameParser.WithoutOrderPrefix(titles[i]) is { } title && FindShow(title, season) is { } ordered) return (ordered, i, DistanceOf(i, HasExactTitle(ordered, title)));
+        }
         return (-1, -1, NoTitle);
     }
 
@@ -263,6 +298,9 @@ public sealed class VideoMatcher
     private bool IsExact(Video video, string title) => video.Titles.Intersect(ExactKeys(title)).Any();
 
     private int? FindShow(string name, int? season)
+        => FindKey(name, season) is { } show && YearOf(name) is var year && _videos.Exists(video => video.Show == show && !IsOtherYear(video.Year, year)) ? show : null;
+
+    private int? FindKey(string name, int? season)
     {
         foreach (string key in Keys(name))
         {
@@ -309,7 +347,16 @@ public sealed class VideoMatcher
 
     private static bool IsSequelNumber(ReadOnlySpan<char> text) => !text.ContainsAnyExceptInRange('0', '9') || !text.ContainsAnyExcept("ivx");
 
-    private static string[] Names(string name) => name.Split(['／', '/', '｜', '|'], StringSplitOptions.RemoveEmptyEntries);
+    private static string[] Names(string name) => TrailingYear().Replace(name, "").Split(['／', '/', '｜', '|'], StringSplitOptions.RemoveEmptyEntries);
+
+    // "你的名字 (2016)"、"Your Name 2016"。电影的视频名常带年份，字幕却不写，所以年份单独比较。"1917" 整个是片名。
+    [GeneratedRegex(@"(?<=[^\s._\-(\[（][\s._\-]*)(?:[\s._]+(?<year>(?:19|20)\d\d)|[(\[（](?<year>(?:19|20)\d\d)[)\]）])\s*\z")]
+    private static partial Regex TrailingYear();
+
+    private static int? YearOf(string name) => TrailingYear().Match(name) is { Success: true } match ? int.Parse(match.Groups["year"].ValueSpan, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>同名的另一部作品（1995 年版与 2017 年版）。首映和发售常常跨年，相差一年的算同一部。</summary>
+    private static bool IsOtherYear(int? left, int? right) => left is { } a && right is { } b && Math.Abs(a - b) > 1;
 
     /// <summary>片名里并列的各个名称，忽略大小写、全半角、空格和标点。至少返回一项，没有片名时是空字符串。</summary>
     private static string[] Keys(string name)

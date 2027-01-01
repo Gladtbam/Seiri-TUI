@@ -86,6 +86,58 @@ public class VideoMatcherTests
     }
 
     /// <summary>花絮没有集数，片名也常常不同，不能因此把一部动画当成两部。</summary>
+    private const string Movie = "planetarian ~Hoshi no Hito~ (2016) - [BDRip-1080p][FLAC 2.0][x265 10bit]-VCB-Studio.mkv";
+
+    /// <summary>电影没有集数，不应该提示"没有识别到集数"。视频名常带年份，字幕不写。</summary>
+    [Theory]
+    [InlineData("[XKsub] Planetarian ~Hoshi no Hito~.sc_jp.ass")]
+    [InlineData("02 - [XKsub] Planetarian ~Hoshi no Hito~.sc_jp.ass")]
+    [InlineData("02 - Planetarian ~Hoshi no Hito~.sc_jp.ass")] // 没有字幕组时像是第 2 集
+    [InlineData("Planetarian.Hoshi.no.Hito.2016.1080p.BluRay-GRP.chs.ass")]
+    public void MoviesMatchByTitle(string subtitle)
+    {
+        var preview = Match(subtitle, Movie, "Tenki no Ko (2019) [1080p].mkv");
+        ShouldMatch(preview, Movie);
+        preview.EpisodeAssumed.Should().BeFalse();
+    }
+
+    [Fact]
+    public void MoviesMatchWithADifferentTitleWhenThereIsOnlyOne() => ShouldMatch(Match("[字幕组] 星之人.chs.ass", Movie), Movie);
+
+    [Theory]
+    [InlineData("Ghost in the Shell (2017).chs.ass", "Ghost in the Shell (2017) [1080p].mkv")]
+    [InlineData("Ghost.in.the.Shell.1995.1080p.chs.ass", "Ghost in the Shell (1995) [1080p].mkv")]
+    [InlineData("Ghost in the Shell (1996).chs.ass", "Ghost in the Shell (1995) [1080p].mkv")] // 各地上映的年份常相差一年
+    [InlineData("Ghost in the Shell.chs.ass", null)]
+    [InlineData("Ghost in the Shell (2008).chs.ass", null)]
+    public void YearsTellRemakesApart(string subtitle, string? video)
+    {
+        var preview = Match(subtitle, "Ghost in the Shell (1995) [1080p].mkv", "Ghost in the Shell (2017) [1080p].mkv");
+        if (video is null) ShouldBeAmbiguous(preview);
+        else ShouldMatch(preview, video);
+    }
+
+    [Theory]
+    [InlineData("1917.chs.ass", "1917 (2019) [1080p].mkv")]
+    [InlineData("2012.chs.ass", "2012 (2009) [1080p].mkv")]
+    public void YearCanBeTheWholeTitle(string subtitle, string video) => ShouldMatch(Match(subtitle, "1917 (2019) [1080p].mkv", "2012 (2009) [1080p].mkv"), video);
+
+    /// <summary>有好几集的字幕不属于电影，第 1 集也不能配上去。</summary>
+    [Fact]
+    public void EpisodesDoNotMatchMovies()
+    {
+        MediaFile[] files = [.. new[] { Movie, "[S] 某动画 [01][CHS].ass", "[S] 某动画 [02][CHS].ass", "[S] 星之人 [CHS].ass" }.Select(TestFiles.Parsed)];
+        NameBuilder.Build(files, new NamingOptions(WorkMode.Subtitle, MediaTags.Empty)).Skip(1).Select(preview => preview.MatchedVideo?.Name).Should().Equal(null, null, Movie);
+    }
+
+    [Fact]
+    public void MovieIsPreferredToItsTrailer()
+    {
+        string[] videos = ["Movie Title PV [1080p].mkv", "Movie Title [1080p].mkv"];
+        ShouldMatch(Match("[S] Movie Title.chs.ass", videos), videos[1]);
+        ShouldMatch(Match("[S] Movie Title PV.chs.ass", videos), videos[0]);
+    }
+
     [Fact]
     public void ExtrasAndSpecialsDoNotCountAsAnotherShow()
         => ShouldMatch(Match("葬送のフリーレン [01][CHS].ass", Frieren, "[VCB-Studio] Frieren Mini Anime [NCOP][Ma10p_1080p].mkv", "[VCB-Studio] Frieren Mini Anime [SP01][Ma10p_1080p].mkv"), Frieren);

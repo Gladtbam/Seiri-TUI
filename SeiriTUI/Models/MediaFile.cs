@@ -20,7 +20,13 @@ public sealed class MediaFile(string path, MediaKind kind, MediaTags parsed, str
     public string BaseName { get; private init; } = SubtitleLanguage.TrimSuffixes(System.IO.Path.GetFileNameWithoutExtension(path));
 
     /// <summary>从文件名自动识别的参数，优先级最低。</summary>
-    public MediaTags Parsed { get; } = parsed;
+    public MediaTags Parsed { get; private set; } = parsed;
+
+    /// <summary>文件名开头、发布组前面的编号（"02 - [字幕组] 片名"）。它可能只是排列顺序，扫描时要看完整个列表才能确定。</summary>
+    public int? LeadingNumber { get; init; }
+
+    /// <summary>确定开头的编号就是集数。</summary>
+    public void UseLeadingNumberAsEpisode() => Parsed = Parsed with { Episode = LeadingNumber };
 
     /// <summary>按电影理解时的片名：不会在末尾数字处截断（如 Toy Story 3）。</summary>
     public string? MovieTitle { get; } = movieTitle;
@@ -33,6 +39,9 @@ public sealed class MediaFile(string path, MediaKind kind, MediaTags parsed, str
 
     /// <summary>文件名写明是某一集的另一个版本（[23(Non Telop Ver.)]），与正片重名时让出名称。</summary>
     public bool IsAlternateVersion { get; init; }
+
+    /// <summary>文件名或所在文件夹写明是 PV、预告、NCOP 等花絮。</summary>
+    public bool IsExtra { get; init; }
 
     /// <summary>用 ffprobe 或 mkvmerge 从文件内容读到的参数，比文件名识别可靠；未读取时为空。</summary>
     public MediaTags Probed { get; set; } = MediaTags.Empty;
@@ -64,6 +73,7 @@ public sealed class MediaFile(string path, MediaKind kind, MediaTags parsed, str
     {
         BaseName = BaseName,
         IsAlternateVersion = IsAlternateVersion,
+        IsExtra = IsExtra,
         Titles = Titles,
         Probed = Probed,
         Overrides = Overrides,

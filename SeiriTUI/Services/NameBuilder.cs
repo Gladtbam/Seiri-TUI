@@ -93,7 +93,7 @@ public static class NameBuilder
             tags = tags with { ReleaseGroup = file.Overrides.ReleaseGroup ?? options.Global.ReleaseGroup ?? named, BilingualLabel = label };
 
         return new NamePreview(SafeFileName($"{baseName}{LanguageSuffix(tags, tags.ReleaseGroup)}{file.Extension}"), video,
-            EpisodeAssumed: tags.Episode is null, AlternateVersion: IsAlternateVersion(file), VideoAmbiguous: match.IsAmbiguous)
+            EpisodeAssumed: tags.Episode is null && !match.IsMovie, AlternateVersion: IsAlternateVersion(file), VideoAmbiguous: match.IsAmbiguous)
         {
             TitleUnconfirmed = match.Distance > VideoMatcher.SameTitle && video is not null,
             SeasonAssumed = match.SeasonAssumed,

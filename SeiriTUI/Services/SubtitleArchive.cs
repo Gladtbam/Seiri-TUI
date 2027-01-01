@@ -100,8 +100,8 @@ public static partial class SubtitleArchive
             if (subtitles.Count == MaxSubtitles) throw new IOException($"里面有超过 {MaxSubtitles} 个字幕，不像是正常的字幕包，没有读取");
             subtitles.Add((new ArchiveEntry(archivePath, key, string.Join('/', parts[..^1])), parts));
         }
-        return [.. subtitles.Select(item => Load(item.Entry with { Program = program }, item.Parts))
-            .OrderBy(file => file.Archive!.Folder, NaturalStringComparer.Instance).ThenBy(file => file.Name, NaturalStringComparer.Instance)];
+        return MediaScanner.ResolveLeadingNumbers([.. subtitles.Select(item => Load(item.Entry with { Program = program }, item.Parts))
+            .OrderBy(file => file.Archive!.Folder, NaturalStringComparer.Instance).ThenBy(file => file.Name, NaturalStringComparer.Instance)]);
     }
 
     private static MediaFile Load(ArchiveEntry entry, string[] parts)
@@ -111,7 +111,7 @@ public static partial class SubtitleArchive
         // 字幕包常把语言、季和字幕组写在文件夹或压缩包的名称上，里面只有 "01.ass"。离文件越近的越可靠。
         List<Container> containers = [.. parts[..^1].Reverse().Select(folder => ParseContainer(folder, isFolder: true)),
             ParseContainer(RemoveHiddenCharacters(Path.GetFileNameWithoutExtension(entry.ArchivePath)), isFolder: false)];
-        foreach (var (outer, _) in containers)
+        foreach (var (outer, _, _) in containers)
         {
             tags = tags with { Season = tags.Season ?? outer.Season, ReleaseGroup = tags.ReleaseGroup ?? outer.ReleaseGroup };
             // 双语标签必须与语言代码来自同一处。
@@ -123,12 +123,19 @@ public static partial class SubtitleArchive
         {
             Archive = entry,
             IsAlternateVersion = parsed.IsAlternateVersion,
+            IsExtra = parsed.IsExtra || (tags.Episode is null && containers.Exists(container => container.IsExtra)),
+            LeadingNumber = parsed.LeadingNumber,
             Titles = [.. new[] { parsed.Tags.ShowName }.Concat(containers.Select(container => container.Title)).OfType<string>().Distinct()]
         };
     }
 
     /// <param name="Title">完整的片名，包括续作编号（"Chihayafuru 2"）</param>
-    private readonly record struct Container(MediaTags Tags, string? Title);
+    /// <param name="IsExtra">里面都是花絮</param>
+    private readonly record struct Container(MediaTags Tags, string? Title, bool IsExtra = false);
+
+    // 专门放花絮的文件夹
+    [GeneratedRegex(@"\A(?:pvs?|cms?|menus?|nc(?:op|ed)s?|trailers?|previews?|[予预預]告[編编篇片]?|花絮)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ExtraFolder();
 
     /// <summary>文件夹名称写明的季，特别篇为 0。</summary>
     public static int? SeasonOfFolder(string name) => ParseContainer(name, isFolder: true).Tags.Season;
@@ -144,13 +151,15 @@ public static partial class SubtitleArchive
         // 写明有好几季时，没有写季的字幕是其中的第一季。
         name = SeasonRange().Replace(name, match => $" 第{(match.Groups["first"] is { Success: true } first ? first.Value : "1")}季 ");
         name = SeasonFolder().Replace(name, "第${season}季");
+        // "03 - OVA" 开头的是排列顺序。"86 - Eighty Six" 的编号却是片名，所以只用来判断文件夹的类别，片名仍然保留编号。
+        string category = (isFolder ? FileNameParser.WithoutOrderPrefix(name) : null) ?? name;
         var parsed = FileNameParser.Parse(name + ".ass", MediaKind.Subtitle);
         var tags = parsed.Tags;
         // 文件夹不会只有一集，末尾的数字是续作编号，不是集数。
         string? title = tags.Season is null && tags.EpisodeEnd is null ? parsed.MovieTitle ?? tags.ShowName : tags.ShowName;
-        if (isFolder && SpecialFolder().IsMatch(name)) tags = tags with { Season = 0 };
+        if (isFolder && SpecialFolder().IsMatch(category)) tags = tags with { Season = 0 };
         else if (tags.Season is null && title is not null) tags = tags with { Season = FileNameParser.SequelNumber(title) };
-        return new Container(tags, title);
+        return new Container(tags, title, isFolder && ExtraFolder().IsMatch(category.Trim()));
     }
 
     /// <summary>

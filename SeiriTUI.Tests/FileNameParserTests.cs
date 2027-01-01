@@ -267,4 +267,25 @@ public class FileNameParserTests
     [InlineData("Show - S01E01 - [TVRip-1080p][PCM 6.1][VP9].mkv")]
     [InlineData("Show - S01E01.mkv")]
     public void NamingIsStableWhenRepeated(string name) => TestFiles.NameOf(TestFiles.Parsed(name)).Should().Be(name);
+
+    /// <summary>合集里用来排列顺序的编号写在发布组前面，不是集数，也不是片名。</summary>
+    [Theory]
+    [InlineData("02 - [XKsub] Planetarian ~Hoshi no Hito~.ass", "Planetarian ~Hoshi no Hito~", "XKsub", null, 2)]
+    [InlineData("01 - [XKsub] Planetarian ~Chiisana Hoshi no Yume~ [03].ass", "Planetarian ~Chiisana Hoshi no Yume~", "XKsub", 3, 1)]
+    [InlineData("3. [字幕组][某动画][05][1080P].mkv", "某动画", "字幕组", 5, 3)]
+    [InlineData("05 [1080p].mkv", null, null, 5, null)]
+    [InlineData("05 [BDRip][1080p][x265].mkv", null, null, 5, null)]
+    public void OrderBeforeTheGroupIsNotTheEpisode(string name, string? show, string? group, int? episode, int? order)
+    {
+        var parsed = FileNameParser.Parse(name, MediaScanner.GetKind(name)!.Value);
+        (parsed.Tags.ShowName, parsed.Tags.ReleaseGroup, parsed.Tags.Episode, parsed.LeadingNumber).Should().Be((show, group, episode, order));
+    }
+
+    /// <summary>同一个片名有好几个编号，又没有另外写集数时，编号就是集数。</summary>
+    [Theory]
+    [InlineData(new[] { "01 - [Sub] Show.ass", "02 - [Sub] Show.ass", "01 - [VCB] Show.mkv", "02 - [VCB] Show.mkv" }, new[] { 1, 2, 1, 2 })]
+    [InlineData(new[] { "01 - [Sub] Show.ass", "02 - [Sub] Movie.ass" }, new[] { 0, 0 })]
+    [InlineData(new[] { "01 - [Sub] Show [01].ass", "01 - [Sub] Show [02].ass", "02 - [Sub] Movie.ass", "03 - [Sub] Movie.ass" }, new[] { 1, 2, 0, 0 })]
+    public void OrderIsTheEpisodeWhenOnlyItDiffers(string[] names, int[] episodes)
+        => MediaScanner.ResolveLeadingNumbers([.. names.Select(TestFiles.Parsed)]).Select(file => file.Parsed.Episode ?? 0).Should().Equal(episodes);
 }
